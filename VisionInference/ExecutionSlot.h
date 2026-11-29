@@ -26,6 +26,8 @@ struct ExecutionSlot final
     // 비동기 요청을 구현할 때는 입력 풀의 메모리를 연결
     VI_ImageView image{};
 
+    float classificationThreshold = 0.0f;
+
     // 현재 이미지의 전처리 결과 정보
     ImageTransform transform{};
 

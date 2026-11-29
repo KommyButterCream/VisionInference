@@ -36,7 +36,7 @@ public:
 	void Close() noexcept;
 	bool IsOpen() const noexcept;
 
-	InferenceStatus Infer(const VI_ImageView& image, ResultBuilder& result) noexcept;
+	InferenceStatus Infer(const VI_ImageView& image, float threshold, ResultBuilder& result) noexcept;
 
 private:
 	void PrintModelInfo() const noexcept;

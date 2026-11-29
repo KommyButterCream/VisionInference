@@ -145,7 +145,7 @@ void VI_CALL VI_CloseModel(VI_Handle handle) noexcept
 	handle->instance.Close();
 }
 
-VI_Status VI_CALL VI_InferClassification(VI_Handle handle, const VI_ImageView* image, VI_ResultHandle* outResult) noexcept
+VI_Status VI_CALL VI_InferClassification(VI_Handle handle, const VI_ImageView* image, float threshold, VI_ResultHandle* outResult) noexcept
 {
 	if (outResult == nullptr)
 	{
@@ -165,7 +165,7 @@ VI_Status VI_CALL VI_InferClassification(VI_Handle handle, const VI_ImageView* i
 		ResultBuilder builder;
 
 		const InferenceStatus status =
-			handle->instance.Infer(*image, builder);
+			handle->instance.Infer(*image, threshold, builder);
 
 		if (status != InferenceStatus::Ok)
 		{

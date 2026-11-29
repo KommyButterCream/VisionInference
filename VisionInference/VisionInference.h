@@ -86,6 +86,7 @@ VI_API void VI_CALL VI_CloseModel(VI_Handle handle) VI_NOEXCEPT;
 VI_API VI_Status VI_CALL VI_InferClassification(
     VI_Handle handle,
     const VI_ImageView* image,
+    float threshold,
     VI_ResultHandle* outResult) VI_NOEXCEPT;
 
 // sampleIndex는 batch 안의 이미지 번호다. 현재는 0만 가능하다.

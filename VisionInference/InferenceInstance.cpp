@@ -12,6 +12,7 @@
 #include <exception>          // for std::exception
 #include <limits>			  // for std::numeric_limits
 #include <new> // for std::bad_alloc
+#include <cmath> // for std::isfinite
 
 void TensorRTLogger::log(Severity severity, const char* message) noexcept
 {
@@ -263,6 +264,7 @@ void InferenceInstance::Close() noexcept
 	// 빌린 이미지 주소와 이전 실행의 변환 정보도 비운다.
 	m_slot.image = {};
 	m_slot.transform = {};
+	m_slot.classificationThreshold = 0.0f;
 
 	m_inputInfo = {};
 	m_outputInfo = {};
@@ -280,11 +282,14 @@ bool InferenceInstance::IsOpen() const noexcept
 		m_slot.stream.Get() != nullptr;
 }
 
-InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, ResultBuilder& result) noexcept
+InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, float threshold, ResultBuilder& result) noexcept
 {
 	result.Reset();
 
-	if (!IsValidImageView(image))
+	if (!IsValidImageView(image) ||
+		!std::isfinite(threshold) ||
+		threshold < 0.0f ||
+		threshold > 1.0f)
 	{
 		return InferenceStatus::InvalidArgument;
 	}
@@ -298,6 +303,7 @@ InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, ResultBuilde
 	{
 		// 현재 동기 호출 동안만 caller 의 이미지를 빌려 사용
 		m_slot.image = image;
+		m_slot.classificationThreshold = threshold;
 
 		const InferenceStatus preprocessStatus = m_classificationTask.Preprocess(m_slot);
 

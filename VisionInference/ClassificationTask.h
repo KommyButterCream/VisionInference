@@ -27,8 +27,6 @@ private:
 
     bool PreprocessImage(const VI_ImageView& image, std::span<float> inputTensor, ImageTransform* transform) const noexcept;
 
-    bool SelectTop1(std::span<const float> outputTensor, VI_ClassScore& result) const noexcept;
-
 private:
 	int m_targetSize = 0;
 	std::size_t m_inputElementCount = 0;

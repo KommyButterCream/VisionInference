@@ -9,7 +9,8 @@
 #include "ExecutionSlot.h" // for ExecutionSlot, TensorBuffer
 #include <cuda_runtime_api.h> // for cudaMemcpyAsync, cudaGetErrorString
 
-#include <algorithm> // for std::min
+#include <algorithm> // for std::min, std::sort
+#include <vector> // for std::vector
 #include <cmath> // for std::isfinite
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::int64_t
@@ -276,47 +277,6 @@ bool ClassificationTask::PreprocessImage(const VI_ImageView& image, std::span<fl
 	}
 }
 
-bool ClassificationTask::SelectTop1(std::span<const float> outputTensor, VI_ClassScore& result) const noexcept
-{
-	result = { -1, 0.0f };
-
-	if (m_classCount == 0 || outputTensor.size() != m_classCount)
-	{
-		return false;
-	}
-
-	const std::size_t classCount = m_classCount;
-
-	std::size_t bestIndex = 0;
-	float bestScore = (std::numeric_limits<float>::lowest)();
-
-	for (std::size_t index = 0; index < classCount; ++index)
-	{
-		const float score = outputTensor[index];
-
-		if (!std::isfinite(score))
-		{
-			std::fprintf(
-				stderr,
-				"[VisionInference] Non-finite output at index %zu.\n",
-				index);
-
-			return false;
-		}
-
-		if (score > bestScore)
-		{
-			bestScore = score;
-			bestIndex = index;
-		}
-	}
-
-	result.classId = static_cast<int32_t>(bestIndex);
-	result.score = bestScore;
-
-	return true;
-}
-
 InferenceTaskKind ClassificationTask::Kind() const noexcept
 {
 	return InferenceTaskKind::Classification;
@@ -451,20 +411,64 @@ InferenceStatus ClassificationTask::BuildResult(const ExecutionSlot& slot, Resul
 		return InferenceStatus::InvalidArgument;
 	}
 
-	// D2H 완료를 확인한 뒤 호출해야 한다.
-	VI_ClassScore top1{};
+	const float threshold = slot.classificationThreshold;
 
-	if (!SelectTop1(slot.output.Host(), top1))
+	if (!std::isfinite(threshold) ||
+		threshold < 0.0f ||
+		threshold > 1.0f)
+	{
+		return InferenceStatus::InvalidArgument;
+	}
+
+	const auto output = slot.output.Host();
+
+	if (m_classCount == 0 || output.size() != m_classCount)
 	{
 		return InferenceStatus::PostprocessFailed;
 	}
 
 	try
 	{
-		const ClassificationScore score { top1.classId, top1.score };
+		std::vector<ClassificationScore> candidates;
+		candidates.reserve(m_classCount);
+
+		for (std::size_t index = 0; index < output.size(); ++index)
+		{
+			const float score = output[index];
+
+			if (!std::isfinite(score) ||
+				score < 0.0f ||
+				score > 1.0f)
+			{
+				std::fprintf(
+					stderr,
+					"[VisionInference] Invalid probability at index %zu.\n",
+					index);
+
+				return InferenceStatus::PostprocessFailed;
+			}
+
+			if (score >= threshold)
+			{
+				candidates.push_back(ClassificationScore{ static_cast<int32_t>(index), score });
+			}
+		}
+
+		std::sort(
+			candidates.begin(),
+			candidates.end(),
+			[](const ClassificationScore& left, const ClassificationScore& right)
+			{
+				if (left.score != right.score)
+				{
+					return left.score > right.score;
+				}
+
+				return left.classId < right.classId;
+			});
 
 		// 작업용 텐서와 독립된 결과 배열에 값을 복사한다.
-		result.AddClassificationResult(std::span<const ClassificationScore>(&score, 1));
+		result.AddClassificationResult(std::span<const ClassificationScore>(candidates.data(), candidates.size()));
 
 		return InferenceStatus::Ok;
 	}
