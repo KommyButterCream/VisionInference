@@ -2,10 +2,34 @@
 
 #include "VisionInference.h"
 #include "InferenceTypes.h"
+#include "InferenceOptions.h"
 
+#include <opencv2/core/mat.hpp> // cv::Mat
+
+#include <memory> // for std::shared_ptr
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::uint8_t
 #include <vector> // for std::vector
+
+namespace VisionInference::Detail
+{
+    struct RequestState;
+
+    struct InferenceRequest
+    {
+        [[nodiscard]] Status SetInput(const cv::Mat& image, const InferenceOptions& options) noexcept;
+
+        const std::uint8_t* data = nullptr;
+
+        int width = 0;
+        int height = 0;
+        std::size_t strideBytes = 0;
+
+        InferenceOptions options;
+
+        std::shared_ptr<RequestState> state;
+    };
+}
 
 class InferenceRequest final
 {
