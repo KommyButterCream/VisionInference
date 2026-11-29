@@ -32,6 +32,9 @@
     <ClCompile Include="InferenceWorker.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
+    <ClCompile Include="InferenceResult.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="VisionInference.h">
@@ -86,6 +89,9 @@
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="RequestToken.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="ResultData.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
   </ItemGroup>

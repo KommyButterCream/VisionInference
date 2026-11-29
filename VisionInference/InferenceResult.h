@@ -17,7 +17,7 @@ namespace VisionInference
 	{
 		struct ResultData;
 		struct RequestState;
-		class sInferenceModelImpl;
+		class InferenceModelImpl;
 	}
 
 	struct ClassificationScore
@@ -47,7 +47,7 @@ namespace VisionInference
 
 	private:
 		friend struct Detail::RequestState;
-		friend class Detail::sInferenceModelImpl;
+		friend class Detail::InferenceModelImpl;
 
 		VisionInference::Status m_status = VisionInference::Status::InvalidArgument;
 
