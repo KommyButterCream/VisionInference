@@ -1,14 +1,9 @@
 #pragma once
 
+#include "Export.h"
 
 #include <stdint.h> // for int32_t, uint32_t, uint8_t
 #include <stddef.h> // for size_t, wchar_t
-
-#ifdef VISIONINFERENCE_EXPORTS
-#define VI_API __declspec(dllexport)
-#else
-#define VI_API __declspec(dllimport)
-#endif
 
 #define VI_CALL __cdecl
 

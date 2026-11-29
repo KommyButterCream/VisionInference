@@ -96,9 +96,12 @@
     <ClInclude Include="Buffers.h" />
     <ClInclude Include="ClassificationTask.h" />
     <ClInclude Include="ExecutionSlot.h" />
+    <ClInclude Include="Export.h" />
     <ClInclude Include="ImageValidation.h" />
     <ClInclude Include="InferenceInstance.h" />
     <ClInclude Include="InferenceInterface.h" />
+    <ClInclude Include="InferenceModel.h" />
+    <ClInclude Include="InferenceOptions.h" />
     <ClInclude Include="InferenceRequest.h" />
     <ClInclude Include="InferenceResult.h" />
     <ClInclude Include="InferenceTaskTypes.h" />

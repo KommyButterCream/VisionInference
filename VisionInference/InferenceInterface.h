@@ -1,7 +1,8 @@
 #pragma once
 
-#include "InferenceTypes.h" // for InferenceStatus, TensorCatalog
-#include "InferenceTaskTypes.h" // for InferenceTaskKind, ModelOptions
+#include "InferenceTypes.h"     // 내부 상태 타입
+#include "InferenceTaskTypes.h" // 내부 Task 옵션과 변환 정보
+#include "TensorTypes.h"        // 모델 입출력 텐서 정보
 
 struct ExecutionSlot;
 class ResultBuilder;
