@@ -78,10 +78,13 @@ typedef struct VI_ClassificationView
 enum { VI_RESULT_ABI_VERSION = 1 };
 
 VI_API VI_Status VI_CALL VI_Create(VI_Handle* out_handle) VI_NOEXCEPT;
+
+// 이 핸들을 사용하는 모든 호출이 끝나고,
+// 앞으로 새 호출이 시작되지 않는 상태에서만 호출한다.
 VI_API void VI_CALL VI_Destroy(VI_Handle handle) VI_NOEXCEPT;
 
 VI_API VI_Status VI_CALL VI_OpenModel(VI_Handle handle, const wchar_t* enginePath, int32_t deviceId) VI_NOEXCEPT;
-VI_API void VI_CALL VI_CloseModel(VI_Handle handle) VI_NOEXCEPT;
+VI_API VI_Status VI_CALL VI_CloseModel(VI_Handle handle) VI_NOEXCEPT;
 
 VI_API VI_Status VI_CALL VI_InferClassification(
     VI_Handle handle,

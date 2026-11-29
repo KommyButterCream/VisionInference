@@ -9,6 +9,7 @@
 #include <new>        // for std::nothrow, std::bad_alloc
 #include <filesystem> // for std::filesystem::path
 #include <atomic> // for std::atomic, std::memory_order_relaxed, std::memory_order_acq_rel
+#include <mutex> // for std::mutex, std::lock_guard
 
 namespace
 {
@@ -60,6 +61,7 @@ namespace
 // 실제 정의는 DLL 내부에서만 공개
 struct VI_Context final
 {
+	std::mutex mutex;
     InferenceInstance instance;
 
 	VI_Context() noexcept = default;
@@ -121,6 +123,8 @@ VI_Status VI_CALL VI_OpenModel(VI_Handle handle, const wchar_t* enginePath, int3
 	{
 		const std::filesystem::path path(enginePath);
 
+		const std::lock_guard<std::mutex> lock(handle->mutex);
+
 		const InferenceStatus status = handle->instance.Open(path, deviceId);
 
 		return ToPublicStatus(status);
@@ -135,14 +139,26 @@ VI_Status VI_CALL VI_OpenModel(VI_Handle handle, const wchar_t* enginePath, int3
 	}
 }
 
-void VI_CALL VI_CloseModel(VI_Handle handle) noexcept
+VI_Status VI_CALL VI_CloseModel(VI_Handle handle) noexcept
 {
 	if (handle == nullptr)
 	{
-		return;
+		return VI_STATUS_OK;
 	}
 
-	handle->instance.Close();
+	try
+	{
+		const std::lock_guard<std::mutex> lock(handle->mutex);
+
+		// 같은 모델에서 진행 중인 추론이 끝난 뒤 자원을 정리한다.
+		handle->instance.Close();
+
+		return VI_STATUS_OK;
+	}
+	catch (...)
+	{
+		return VI_STATUS_INTERNAL_ERROR;
+	}
 }
 
 VI_Status VI_CALL VI_InferClassification(VI_Handle handle, const VI_ImageView* image, float threshold, VI_ResultHandle* outResult) noexcept
@@ -163,9 +179,13 @@ VI_Status VI_CALL VI_InferClassification(VI_Handle handle, const VI_ImageView* i
 	try
 	{
 		ResultBuilder builder;
+		InferenceStatus status = InferenceStatus::InternalError;
 
-		const InferenceStatus status =
-			handle->instance.Infer(*image, threshold, builder);
+		{
+			const std::lock_guard<std::mutex> lock(handle->mutex);
+
+			status = handle->instance.Infer(*image, threshold, builder);
+		}
 
 		if (status != InferenceStatus::Ok)
 		{
