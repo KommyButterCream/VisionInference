@@ -1,14 +1,11 @@
 #pragma once
 
-#include <cstdint> // for std::int32_t
+#include "VisionInference.h" // for VI_ClassScore
+
 #include <span> // for std::span
 #include <vector> // for std::vector
 
-struct ClassificationScore
-{
-	std::int32_t classId = -1;
-	float score = 0.0f;
-};
+using ClassificationScore = VI_ClassScore;
 
 struct ClassificationResult
 {

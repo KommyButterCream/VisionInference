@@ -276,7 +276,7 @@ bool ClassificationTask::PreprocessImage(const VI_ImageView& image, std::span<fl
 	}
 }
 
-bool ClassificationTask::SelectTop1(std::span<const float> outputTensor, VI_ClassificationResult& result) const noexcept
+bool ClassificationTask::SelectTop1(std::span<const float> outputTensor, VI_ClassScore& result) const noexcept
 {
 	result = { -1, 0.0f };
 
@@ -452,7 +452,7 @@ InferenceStatus ClassificationTask::BuildResult(const ExecutionSlot& slot, Resul
 	}
 
 	// D2H 완료를 확인한 뒤 호출해야 한다.
-	VI_ClassificationResult top1{};
+	VI_ClassScore top1{};
 
 	if (!SelectTop1(slot.output.Host(), top1))
 	{

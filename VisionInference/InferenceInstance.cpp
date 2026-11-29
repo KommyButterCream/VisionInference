@@ -280,9 +280,9 @@ bool InferenceInstance::IsOpen() const noexcept
 		m_slot.stream.Get() != nullptr;
 }
 
-InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, VI_ClassificationResult& result) noexcept
+InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, ResultBuilder& result) noexcept
 {
-	result = { -1, 0.0f };
+	result.Reset();
 
 	if (!IsValidImageView(image))
 	{
@@ -314,37 +314,17 @@ InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, VI_Classific
 			return InferenceStatus::ExecutionFailed;
 		}
 
-		// RunTensor 가 GPU 작업과 D2H 완료까지 기다린 뒤 반환한다.
-		ResultBuilder builder;
-
-		const InferenceStatus resultStatus = m_classificationTask.BuildResult(m_slot, builder);
-
-		if (resultStatus != InferenceStatus::Ok)
-		{
-			return resultStatus;
-		}
-
-		const auto results = builder.Classification();
-
-		if (results.size() != 1 || results[0].scores.size() != 1)
-		{
-			return InferenceStatus::PostprocessFailed;
-		}
-
-		// 공개 ResultHandle 구현 전까지 기존 Top-1 API로 연결한다.
-		const auto& score = results[0].scores[0];
-		result.classId = score.classId;
-		result.score = score.score;
-
-		return InferenceStatus::Ok;
+		return m_classificationTask.BuildResult(m_slot, result);
 	}
 	catch (const std::bad_alloc&)
 	{
+		result.Reset();
 		Close();
 		return InferenceStatus::OutOfMemory;
 	}
 	catch (...)
 	{
+		result.Reset();
 		Close();
 		return InferenceStatus::InternalError;
 	}

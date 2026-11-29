@@ -1,6 +1,6 @@
 #pragma once
 
-#include "VisionInference.h" // for VI_ImageView, VI_ClassificationResult
+#include "VisionInference.h" // for VI_ImageView, VI_ClassScore
 #include "InferenceInterface.h" // for InferenceInterface and task contracts
 
 #include <cstddef> // for std::size_t
@@ -27,7 +27,7 @@ private:
 
     bool PreprocessImage(const VI_ImageView& image, std::span<float> inputTensor, ImageTransform* transform) const noexcept;
 
-    bool SelectTop1(std::span<const float> outputTensor, VI_ClassificationResult& result) const noexcept;
+    bool SelectTop1(std::span<const float> outputTensor, VI_ClassScore& result) const noexcept;
 
 private:
 	int m_targetSize = 0;

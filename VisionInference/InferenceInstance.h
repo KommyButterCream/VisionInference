@@ -1,6 +1,6 @@
 #pragma once
 
-#include "VisionInference.h" // for VI_ImageView, VI_ClassificationResult
+#include "VisionInference.h" // for VI_ImageView
 #include "InferenceTypes.h" // for TensorInfo
 #include "ClassificationTask.h" // for ClassificationTask
 #include "ExecutionSlot.h" // for ExecutionSlot
@@ -18,6 +18,8 @@ public:
 	void log(Severity severity, const char* message) noexcept override;
 };
 
+class ResultBuilder;
+
 class InferenceInstance
 {
 public:
@@ -34,7 +36,7 @@ public:
 	void Close() noexcept;
 	bool IsOpen() const noexcept;
 
-	InferenceStatus Infer(const VI_ImageView& image, VI_ClassificationResult& result) noexcept;
+	InferenceStatus Infer(const VI_ImageView& image, ResultBuilder& result) noexcept;
 
 private:
 	void PrintModelInfo() const noexcept;
