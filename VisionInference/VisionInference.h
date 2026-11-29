@@ -21,6 +21,7 @@ extern "C" {
 
 typedef struct VI_Context* VI_Handle;
 typedef struct VI_ResultContext* VI_ResultHandle;
+typedef struct VI_RequestContext* VI_RequestHandle;
 typedef int32_t VI_Status;
 
 enum ENUM_VI_STATUS
@@ -37,7 +38,9 @@ enum ENUM_VI_STATUS
     VI_STATUS_FILE_READ_FAILED = 9,
     VI_STATUS_UNSUPPORTED_MODEL = 10,
     VI_STATUS_RESOURCE_PREPARATION_FAILED = 11,
-    VI_STATUS_BUFFER_TOO_SMALL = 12
+    VI_STATUS_BUFFER_TOO_SMALL = 12,
+    VI_STATUS_QUEUE_STOPPED = 13,
+    VI_STATUS_TIMEOUT = 14
 };
 
 enum ENUM_VI_PIXEL_FORMAT
@@ -91,6 +94,20 @@ VI_API VI_Status VI_CALL VI_InferClassification(
     const VI_ImageView* image,
     float threshold,
     VI_ResultHandle* outResult) VI_NOEXCEPT;
+
+// 접수 성공 후 원본을 해제할 수 있다. 추론 완료는 Wait로 확인한다.
+VI_API VI_Status VI_CALL VI_SubmitClassification(
+    VI_Handle handle, const VI_ImageView* image, float threshold,
+    VI_RequestHandle* outRequest) VI_NOEXCEPT;
+
+// 0은 완료 조회, UINT32_MAX는 무기한 대기다. 성공마다 결과 참조 하나를 반환한다.
+// 같은 요청의 Wait와 Release는 caller가 순서대로 호출한다.
+VI_API VI_Status VI_CALL VI_RequestWait(
+    VI_RequestHandle request, uint32_t timeoutMs,
+    VI_ResultHandle* outResult) VI_NOEXCEPT;
+
+// 요청 해제는 작업 취소가 아니다.
+VI_API void VI_CALL VI_RequestRelease(VI_RequestHandle request) VI_NOEXCEPT;
 
 // sampleIndex는 batch 안의 이미지 번호다. 현재는 0만 가능하다.
 VI_API VI_Status VI_CALL VI_ResultGetClassificationView(

@@ -15,5 +15,6 @@ enum class InferenceStatus
     ResourcePreparationFailed,
     ModelOpenFailed,
     OutOfMemory,
-    InternalError
+    InternalError,
+    QueueStopped
 };

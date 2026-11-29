@@ -1,5 +1,6 @@
 #include "VisionInference.h"  // for public C API declarations, VI_Status
 
+#include "InferenceWorker.h"
 #include "InferenceInstance.h" // for InferenceInstance
 #include "InferenceTypes.h"
 #include "InferenceResult.h" // 결과 저장소의 실제 정의
@@ -10,6 +11,12 @@
 #include <filesystem> // for std::filesystem::path
 #include <atomic> // for std::atomic, std::memory_order_relaxed, std::memory_order_acq_rel
 #include <mutex> // for std::mutex, std::lock_guard
+
+#include <chrono> // for std::chrono::milliseconds
+#include <future> // for std::future, std::future_status
+#include <limits> // for std::numeric_limits
+#include <memory> // for std::unique_ptr, std::make_unique
+#include <optional> // for std::optional
 
 namespace
 {
@@ -50,6 +57,9 @@ namespace
 		case InferenceStatus::OutOfMemory:
 			return VI_STATUS_OUT_OF_MEMORY;
 
+		case InferenceStatus::QueueStopped:
+            return VI_STATUS_QUEUE_STOPPED;
+
 		case InferenceStatus::InternalError:
 			return VI_STATUS_INTERNAL_ERROR;
 		}
@@ -61,8 +71,12 @@ namespace
 // 실제 정의는 DLL 내부에서만 공개
 struct VI_Context final
 {
-	std::mutex mutex;
+    std::mutex lifecycleMutex;
+    std::mutex mutex;
     InferenceInstance instance;
+
+    // 모델보다 먼저 종료되어 접수된 작업을 모두 처리한다.
+    std::unique_ptr<InferenceWorker> worker;
 
 	VI_Context() noexcept = default;
 	~VI_Context() noexcept = default;
@@ -84,6 +98,18 @@ struct VI_ResultContext final
 
 	// caller에게 공개한 뒤에는 내용을 변경하지 않는다.
 	const ResultBuilder data;
+};
+
+struct VI_RequestContext final
+{
+    std::future<InferenceCompletion> future;
+    std::optional<InferenceCompletion> completed;
+    VI_ResultHandle result = nullptr;
+
+    ~VI_RequestContext() noexcept { VI_ResultRelease(result); }
+    VI_RequestContext() = default;
+    VI_RequestContext(const VI_RequestContext&) = delete;
+    VI_RequestContext& operator=(const VI_RequestContext&) = delete;
 };
 
 VI_Status VI_CALL VI_Create(VI_Handle* out_handle) noexcept
@@ -114,51 +140,57 @@ void VI_CALL VI_Destroy(VI_Handle handle) noexcept
 
 VI_Status VI_CALL VI_OpenModel(VI_Handle handle, const wchar_t* enginePath, int32_t deviceId) noexcept
 {
-	if (handle == nullptr || enginePath == nullptr || enginePath[0] == L'\0' || deviceId < 0)
-	{
-		return VI_STATUS_INVALID_ARGUMENT;
-	}
-
-	try
-	{
-		const std::filesystem::path path(enginePath);
-
-		const std::lock_guard<std::mutex> lock(handle->mutex);
-
-		const InferenceStatus status = handle->instance.Open(path, deviceId);
-
-		return ToPublicStatus(status);
-	}
-	catch (const std::bad_alloc&)
-	{
-		return VI_STATUS_OUT_OF_MEMORY;
-	}
-	catch (...)
-	{
-		return VI_STATUS_INTERNAL_ERROR;
-	}
+    if (!handle || !enginePath || enginePath[0] == L'\0' || deviceId < 0)
+        return VI_STATUS_INVALID_ARGUMENT;
+    try
+    {
+        const std::filesystem::path path(enginePath);
+        const std::lock_guard<std::mutex> lifecycleLock(handle->lifecycleMutex);
+        // worker가 모델 잠금을 사용할 수 있도록 잠금 전에 종료한다.
+        if (handle->worker)
+        {
+            handle->worker->Stop();
+            handle->worker.reset();
+        }
+        const std::lock_guard<std::mutex> modelLock(handle->mutex);
+        const auto status = handle->instance.Open(path, deviceId);
+        if (status != InferenceStatus::Ok) return ToPublicStatus(status);
+        try
+        {
+            handle->worker = std::make_unique<InferenceWorker>(handle->instance, handle->mutex);
+        }
+        catch (const std::bad_alloc&)
+        {
+            handle->instance.Close();
+            return VI_STATUS_OUT_OF_MEMORY;
+        }
+        catch (...)
+        {
+            handle->instance.Close();
+            return VI_STATUS_RESOURCE_PREPARATION_FAILED;
+        }
+        return VI_STATUS_OK;
+    }
+    catch (const std::bad_alloc&) { return VI_STATUS_OUT_OF_MEMORY; }
+    catch (...) { return VI_STATUS_INTERNAL_ERROR; }
 }
 
 VI_Status VI_CALL VI_CloseModel(VI_Handle handle) noexcept
 {
-	if (handle == nullptr)
-	{
-		return VI_STATUS_OK;
-	}
-
-	try
-	{
-		const std::lock_guard<std::mutex> lock(handle->mutex);
-
-		// 같은 모델에서 진행 중인 추론이 끝난 뒤 자원을 정리한다.
-		handle->instance.Close();
-
-		return VI_STATUS_OK;
-	}
-	catch (...)
-	{
-		return VI_STATUS_INTERNAL_ERROR;
-	}
+    if (!handle) return VI_STATUS_OK;
+    try
+    {
+        const std::lock_guard<std::mutex> lifecycleLock(handle->lifecycleMutex);
+        if (handle->worker)
+        {
+            handle->worker->Stop();
+            handle->worker.reset();
+        }
+        const std::lock_guard<std::mutex> modelLock(handle->mutex);
+        handle->instance.Close();
+        return VI_STATUS_OK;
+    }
+    catch (...) { return VI_STATUS_INTERNAL_ERROR; }
 }
 
 VI_Status VI_CALL VI_InferClassification(VI_Handle handle, const VI_ImageView* image, float threshold, VI_ResultHandle* outResult) noexcept
@@ -316,4 +348,58 @@ void VI_CALL VI_ResultRelease(VI_ResultHandle result) noexcept
 	{
 		delete result;
 	}
+}
+VI_Status VI_CALL VI_SubmitClassification(VI_Handle handle, const VI_ImageView* image,
+    float threshold, VI_RequestHandle* outRequest) noexcept
+{
+    if (!outRequest) return VI_STATUS_INVALID_ARGUMENT;
+    *outRequest = nullptr;
+    if (!handle || !image) return VI_STATUS_INVALID_ARGUMENT;
+    try
+    {
+        auto request = std::make_unique<VI_RequestContext>();
+        const std::lock_guard<std::mutex> lock(handle->lifecycleMutex);
+        if (!handle->worker) return VI_STATUS_MODEL_NOT_OPEN;
+        const auto status = handle->worker->Submit(*image, threshold, request->future);
+        if (status != InferenceStatus::Ok) return ToPublicStatus(status);
+        *outRequest = request.release();
+        return VI_STATUS_OK;
+    }
+    catch (const std::bad_alloc&) { return VI_STATUS_OUT_OF_MEMORY; }
+    catch (...) { return VI_STATUS_INTERNAL_ERROR; }
+}
+
+VI_Status VI_CALL VI_RequestWait(VI_RequestHandle request, uint32_t timeoutMs,
+    VI_ResultHandle* outResult) noexcept
+{
+    if (!outResult) return VI_STATUS_INVALID_ARGUMENT;
+    *outResult = nullptr;
+    if (!request) return VI_STATUS_INVALID_ARGUMENT;
+    try
+    {
+        if (!request->completed)
+        {
+            if (timeoutMs == (std::numeric_limits<uint32_t>::max)())
+                request->future.wait();
+            else if (request->future.wait_for(std::chrono::milliseconds(timeoutMs)) !=
+                std::future_status::ready)
+                return VI_STATUS_TIMEOUT;
+            request->completed.emplace(request->future.get());
+        }
+        auto& completed = *request->completed;
+        if (completed.status != InferenceStatus::Ok) return ToPublicStatus(completed.status);
+        // 할당 실패 시 completed의 데이터는 남아서 다음 Wait에서 재시도할 수 있다.
+        if (!request->result)
+            request->result = new VI_ResultContext(std::move(completed.result));
+        VI_ResultRetain(request->result);
+        *outResult = request->result;
+        return VI_STATUS_OK;
+    }
+    catch (const std::bad_alloc&) { return VI_STATUS_OUT_OF_MEMORY; }
+    catch (...) { return VI_STATUS_INTERNAL_ERROR; }
+}
+
+void VI_CALL VI_RequestRelease(VI_RequestHandle request) noexcept
+{
+    delete request;
 }

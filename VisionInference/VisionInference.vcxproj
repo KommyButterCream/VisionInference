@@ -88,6 +88,8 @@
     <ClCompile Include="ClassificationTask.cpp" />
     <ClCompile Include="ExecutionSlot.cpp" />
     <ClCompile Include="InferenceInstance.cpp" />
+    <ClCompile Include="InferenceRequest.cpp" />
+    <ClCompile Include="InferenceWorker.cpp" />
     <ClCompile Include="VisionInference.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -97,9 +99,11 @@
     <ClInclude Include="ImageValidation.h" />
     <ClInclude Include="InferenceInstance.h" />
     <ClInclude Include="InferenceInterface.h" />
+    <ClInclude Include="InferenceRequest.h" />
     <ClInclude Include="InferenceResult.h" />
     <ClInclude Include="InferenceTaskTypes.h" />
     <ClInclude Include="InferenceTypes.h" />
+    <ClInclude Include="InferenceWorker.h" />
     <ClInclude Include="TensorTypes.h" />
     <ClInclude Include="VisionInference.h" />
     <ClInclude Include="VisionInference.hpp" />

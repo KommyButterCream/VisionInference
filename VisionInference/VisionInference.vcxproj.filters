@@ -26,6 +26,12 @@
     <ClCompile Include="ExecutionSlot.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
+    <ClCompile Include="InferenceRequest.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="InferenceWorker.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="VisionInference.h">
@@ -62,6 +68,12 @@
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="VisionInference.hpp">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="InferenceRequest.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="InferenceWorker.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
   </ItemGroup>

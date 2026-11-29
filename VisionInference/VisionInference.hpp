@@ -23,4 +23,13 @@ namespace vi
 
 		return Result{ result };
 	}
+
+    struct RequestDeleter
+    {
+        void operator()(VI_RequestHandle request) const noexcept
+        {
+            VI_RequestRelease(request);
+        }
+    };
+    using Request = std::unique_ptr<VI_RequestContext, RequestDeleter>;
 }
