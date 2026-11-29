@@ -102,7 +102,11 @@ VI_API VI_Status VI_CALL VI_ResultCopyClassification(
     uint32_t capacity,
     uint32_t* requiredCount) VI_NOEXCEPT;
 
-// 각 결과 핸들은 한 번만 해제한다. 해제 후에는 빌린 items도 사용할 수 없다.
+// 유효한 결과의 소유 참조를 하나 추가한다. nullptr은 허용한다.
+VI_API void VI_CALL VI_ResultRetain(VI_ResultHandle result) VI_NOEXCEPT;
+
+// 소유 참조 하나를 반환한다. 마지막 참조가 반환되면 결과를 해제한다.
+// 마지막 해제 이후에는 빌린 items도 사용할 수 없다.
 VI_API void VI_CALL VI_ResultRelease(VI_ResultHandle result) VI_NOEXCEPT;
 
 #ifdef __cplusplus

@@ -8,6 +8,7 @@
 #include <utility> // for std::move
 #include <new>        // for std::nothrow, std::bad_alloc
 #include <filesystem> // for std::filesystem::path
+#include <atomic> // for std::atomic, std::memory_order_relaxed, std::memory_order_acq_rel
 
 namespace
 {
@@ -76,6 +77,8 @@ struct VI_ResultContext final
 		: data(std::move(source))
 	{
 	}
+
+	std::atomic<uint32_t> references{ 1 };
 
 	// caller에게 공개한 뒤에는 내용을 변경하지 않는다.
 	const ResultBuilder data;
@@ -271,9 +274,26 @@ VI_Status VI_CALL VI_ResultCopyClassification(VI_ResultHandle result, uint32_t s
 	return VI_STATUS_OK;
 }
 
+void VI_CALL VI_ResultRetain(VI_ResultHandle result) noexcept
+{
+	if (result == nullptr)
+	{
+		return;
+	}
+
+	result->references.fetch_add(1, std::memory_order_relaxed);
+}
+
 void VI_CALL VI_ResultRelease(VI_ResultHandle result) noexcept
 {
-	// DLL에서 생성한 객체는 DLL에서 해제한다.
-	// nullptr에 대한 delete는 아무 작업도 하지 않는다.
-	delete result;
+
+	if (result == nullptr)
+	{
+		return;
+	}
+
+	if (result->references.fetch_sub(1, std::memory_order_acq_rel) == 1)
+	{
+		delete result;
+	}
 }
