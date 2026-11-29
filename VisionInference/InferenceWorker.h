@@ -19,6 +19,35 @@ struct InferenceCompletion
     ResultBuilder result;
 };
 
+namespace VisionInference::Detail
+{
+    class RequestQueue;
+
+    class InferenceWorker final
+    {
+    public:
+        [[nodiscard]] static std::unique_ptr<InferenceWorker> Create(
+            ::InferenceInstance& instance,
+            RequestQueue& queue) noexcept;
+
+        ~InferenceWorker() noexcept;
+
+        void Stop() noexcept;
+
+    private:
+        InferenceWorker(::InferenceInstance& instance, RequestQueue& queue) noexcept;
+
+        void Run() noexcept;
+
+    private:
+        ::InferenceInstance& m_instance;
+        RequestQueue& m_queue;
+
+        std::mutex m_stopMutex;
+        std::thread m_thread;
+    };
+}
+
 class InferenceWorker final
 {
 public:

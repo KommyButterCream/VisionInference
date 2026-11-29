@@ -88,6 +88,7 @@
     <ClCompile Include="ClassificationTask.cpp" />
     <ClCompile Include="ExecutionSlot.cpp" />
     <ClCompile Include="InferenceInstance.cpp" />
+    <ClCompile Include="InferenceModel.cpp" />
     <ClCompile Include="InferenceRequest.cpp" />
     <ClCompile Include="InferenceResult.cpp" />
     <ClCompile Include="InferenceWorker.cpp" />
