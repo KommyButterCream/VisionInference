@@ -107,6 +107,7 @@
     <ClInclude Include="InferenceTaskTypes.h" />
     <ClInclude Include="InferenceTypes.h" />
     <ClInclude Include="InferenceWorker.h" />
+    <ClInclude Include="RequestToken.h" />
     <ClInclude Include="TensorTypes.h" />
     <ClInclude Include="VisionInference.h" />
     <ClInclude Include="VisionInference.hpp" />

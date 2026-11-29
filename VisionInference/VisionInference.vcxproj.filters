@@ -85,5 +85,8 @@
     <ClInclude Include="InferenceModel.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="RequestToken.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

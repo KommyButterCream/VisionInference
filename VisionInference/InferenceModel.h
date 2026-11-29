@@ -2,6 +2,8 @@
 
 #include "Export.h"
 #include "InferenceOptions.h"
+#include "InferenceResult.h"
+#include "RequestToken.h"
 
 #include <opencv2/core/mat.hpp> // cv::Mat
 
@@ -10,9 +12,6 @@
 
 namespace VisionInference
 {
-	class RequestToken;
-	class InferenceResult;
-
 	namespace Detail
 	{
 		class InferenceModelImpl;
