@@ -26,6 +26,8 @@ namespace VisionInference
 		float score = 0.0f;
 	};
 
+	class RequestToken;
+
 	class InferenceResult final
 	{
 	public:
@@ -46,6 +48,7 @@ namespace VisionInference
 		[[nodiscard]] VI_API std::span<const ClassificationScore> Classification(std::size_t imageIndex = 0) const noexcept;
 
 	private:
+		friend class RequestToken;
 		friend struct Detail::RequestState;
 		friend class Detail::InferenceModelImpl;
 

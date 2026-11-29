@@ -91,6 +91,8 @@
     <ClCompile Include="InferenceRequest.cpp" />
     <ClCompile Include="InferenceResult.cpp" />
     <ClCompile Include="InferenceWorker.cpp" />
+    <ClCompile Include="RequestState.cpp" />
+    <ClCompile Include="RequestToken.cpp" />
     <ClCompile Include="VisionInference.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -108,6 +110,7 @@
     <ClInclude Include="InferenceTaskTypes.h" />
     <ClInclude Include="InferenceTypes.h" />
     <ClInclude Include="InferenceWorker.h" />
+    <ClInclude Include="RequestState.h" />
     <ClInclude Include="RequestToken.h" />
     <ClInclude Include="ResultData.h" />
     <ClInclude Include="TensorTypes.h" />
