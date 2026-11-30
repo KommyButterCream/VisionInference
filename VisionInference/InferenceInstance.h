@@ -1,6 +1,6 @@
 #pragma once
 
-#include "VisionInference.h" // for VI_ImageView
+#include <opencv2/core/mat.hpp> // cv::Mat
 #include "InferenceTypes.h" // for TensorInfo
 #include "ClassificationTask.h" // for ClassificationTask
 #include "ExecutionSlot.h" // for ExecutionSlot
@@ -18,7 +18,7 @@ public:
 	void log(Severity severity, const char* message) noexcept override;
 };
 
-class ResultBuilder;
+namespace VisionInference::Detail { struct ResultData; }
 
 class InferenceInstance
 {
@@ -32,11 +32,11 @@ public:
 	InferenceInstance(InferenceInstance&&) = delete;
 	InferenceInstance& operator=(InferenceInstance&&) = delete;
 
-	InferenceStatus Open(const std::filesystem::path& enginePath, std::int32_t deviceId = 0) noexcept;
+	VisionInference::Status Open(const std::filesystem::path& enginePath, std::int32_t deviceId = 0) noexcept;
 	void Close() noexcept;
 	bool IsOpen() const noexcept;
 
-	InferenceStatus Infer(const VI_ImageView& image, float threshold, ResultBuilder& result) noexcept;
+	VisionInference::Status Infer(const cv::Mat& image, float threshold, VisionInference::Detail::ResultData& result) noexcept;
 
 private:
 	void PrintModelInfo() const noexcept;

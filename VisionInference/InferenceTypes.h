@@ -49,7 +49,3 @@ namespace VisionInference
         Pinned
     };
 }
-
-// 기존 내부 코드의 단계적 이관을 위한 임시 별칭이다.
-// 상태 코드 자체를 두 벌 정의하지 않는다.
-using InferenceStatus = VisionInference::Status;

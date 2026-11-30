@@ -1,6 +1,8 @@
 #pragma once
 
-#include "VisionInference.h" // for VI_ImageView, VI_ClassScore
+#include "InferenceOptions.h"
+
+#include <opencv2/core/mat.hpp> // cv::Mat
 #include "InferenceInterface.h" // for InferenceInterface and task contracts
 
 #include <cstddef> // for std::size_t
@@ -9,15 +11,15 @@
 class ClassificationTask final : public InferenceInterface
 {
 public:
-    InferenceTaskKind Kind() const noexcept override;
+    VisionInference::TaskKind Kind() const noexcept override;
 
-    InferenceStatus Configure(const TensorCatalog& tensors, const ModelOptions& options) override;
+    VisionInference::Status Configure(const TensorCatalog& tensors, const VisionInference::ModelOptions& options) override;
 
-    InferenceStatus Preprocess(ExecutionSlot& slot) const override;
+    VisionInference::Status Preprocess(ExecutionSlot& slot) const override;
 
-    InferenceStatus EnqueuePostprocess(ExecutionSlot& slot) const override;
+    VisionInference::Status EnqueuePostprocess(ExecutionSlot& slot) const override;
 
-    InferenceStatus BuildResult(const ExecutionSlot& slot, ResultBuilder& result) const override;
+    VisionInference::Status BuildResult(const ExecutionSlot& slot, VisionInference::Detail::ResultData& result) const override;
 
     void Reset() noexcept;
 
@@ -25,7 +27,7 @@ private:
     // 기존에 구현한 모델 검증과 분류 알고리즘이다.
     bool ConfigureTensors(const TensorInfo& inputInfo, const TensorInfo& outputInfo) noexcept;
 
-    bool PreprocessImage(const VI_ImageView& image, std::span<float> inputTensor, ImageTransform* transform) const noexcept;
+    bool PreprocessImage(const cv::Mat& image, std::span<float> inputTensor, ImageTransform* transform) const noexcept;
 
 private:
 	int m_targetSize = 0;
@@ -34,5 +36,5 @@ private:
 
     TensorInfo m_configuredInput;
     TensorInfo m_configuredOutput;
-    ModelOptions m_options;
+    VisionInference::ModelOptions m_options;
 };

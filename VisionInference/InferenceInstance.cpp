@@ -1,7 +1,7 @@
 #include "InferenceInstance.h" // for InferenceInstance, TensorRTLogger
 
-#include "ImageValidation.h" // for IsValidImageView
-#include "InferenceResult.h" // for ResultBuilder
+#include "ImageValidation.h" // for IsValidImage
+#include "ResultData.h"
 
 #include <cuda_runtime_api.h> // for cudaGetDeviceCount, cudaSetDevice, cudaGetErrorString
 
@@ -35,7 +35,7 @@ InferenceInstance::~InferenceInstance() noexcept
 	Close();
 }
 
-InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath, std::int32_t deviceId) noexcept
+VisionInference::Status InferenceInstance::Open(const std::filesystem::path& enginePath, std::int32_t deviceId) noexcept
 {
 	Close();
 
@@ -52,12 +52,12 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] cudaGetDeviceCount failed : %s\n",
 				cudaGetErrorString(cudaStatus));
 
-			return InferenceStatus::ResourcePreparationFailed;
+			return VisionInference::Status::ResourcePreparationFailed;
 		}
 
 		if (deviceId < 0 || deviceId >= deviceCount)
 		{
-			return InferenceStatus::InvalidArgument;
+			return VisionInference::Status::InvalidArgument;
 		}
 
 		// 1. 사용할 GPU 선택
@@ -69,7 +69,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] cudaSetDevice failed : %s\n",
 				cudaGetErrorString(cudaStatus));
 
-			return InferenceStatus::ResourcePreparationFailed;
+			return VisionInference::Status::ResourcePreparationFailed;
 		}
 
 		// 2. 엔진 파일 열기
@@ -81,7 +81,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				stderr,
 				"[VisionInference] Failed to open engine file.\n");
 
-			return InferenceStatus::FileReadFailed;
+			return VisionInference::Status::FileReadFailed;
 		}
 
 		// 3. 파일 크기 확인
@@ -93,7 +93,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				stderr,
 				"[VisionInference] Engine file is empty or size query failed.\n");
 
-			return InferenceStatus::FileReadFailed;
+			return VisionInference::Status::FileReadFailed;
 		}
 
 		std::vector<char> engineData(static_cast<std::size_t>(fileSize));
@@ -107,7 +107,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				stderr,
 				"[VisionInference] Failed to read engine file.\n");
 
-			return InferenceStatus::FileReadFailed;
+			return VisionInference::Status::FileReadFailed;
 		}
 
 		m_deviceId = deviceId;
@@ -122,7 +122,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] Failed to create TensorRT runtime.\n");
 
 			Close();
-			return InferenceStatus::ResourcePreparationFailed;
+			return VisionInference::Status::ResourcePreparationFailed;
 		}
 
 		// 6. 엔진 역직렬화
@@ -135,7 +135,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] Failed to deserialize TensorRT engine.\n");
 
 			Close();
-			return InferenceStatus::ModelOpenFailed;
+			return VisionInference::Status::ModelOpenFailed;
 		}
 
 		PrintModelInfo();
@@ -150,7 +150,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] Failed to create execution context.\n");
 
 			Close();
-			return InferenceStatus::ResourcePreparationFailed;
+			return VisionInference::Status::ResourcePreparationFailed;
 		}
 
 		if (!ReadModelInfo())
@@ -160,7 +160,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] Failed to read supported model information.\n");
 
 			Close();
-			return InferenceStatus::UnsupportedModel;
+			return VisionInference::Status::UnsupportedModel;
 		}
 
 		// 모델 정보와 고정 옵션은 Open 단계에서 한 번 전달한다.
@@ -168,11 +168,11 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 		tensors.inputs.push_back(m_inputInfo);
 		tensors.outputs.push_back(m_outputInfo);
 
-		const ModelOptions options{};
+		const VisionInference::ModelOptions options{};
 
-		const InferenceStatus taskStatus = m_classificationTask.Configure(tensors, options);
+		const VisionInference::Status taskStatus = m_classificationTask.Configure(tensors, options);
 
-		if (taskStatus != InferenceStatus::Ok)
+		if (taskStatus != VisionInference::Status::Ok)
 		{
 			Close();
 			return taskStatus;
@@ -185,7 +185,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] Failed to allocate buffers.\n");
 
 			Close();
-			return InferenceStatus::ResourcePreparationFailed;
+			return VisionInference::Status::ResourcePreparationFailed;
 		}
 
 		if (!PrepareExecution())
@@ -195,10 +195,10 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 				"[VisionInference] Failed to prepare execution.\n");
 
 			Close();
-			return InferenceStatus::ResourcePreparationFailed;
+			return VisionInference::Status::ResourcePreparationFailed;
 		}
 
-		return InferenceStatus::Ok;
+		return VisionInference::Status::Ok;
 	}
 	catch (const std::bad_alloc& exception)
 	{
@@ -208,7 +208,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 			exception.what());
 
 		Close();
-		return InferenceStatus::OutOfMemory;
+		return VisionInference::Status::OutOfMemory;
 	}
 	catch (const std::exception& exception)
 	{
@@ -218,7 +218,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 			exception.what());
 
 		Close();
-		return InferenceStatus::InternalError;
+		return VisionInference::Status::InternalError;
 	}
 	catch (...)
 	{
@@ -227,7 +227,7 @@ InferenceStatus InferenceInstance::Open(const std::filesystem::path& enginePath,
 			"[VisionInference] Open failed with an unknown exception.\n");
 
 		Close();
-		return InferenceStatus::InternalError;
+		return VisionInference::Status::InternalError;
 	}
 }
 
@@ -282,21 +282,21 @@ bool InferenceInstance::IsOpen() const noexcept
 		m_slot.stream.Get() != nullptr;
 }
 
-InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, float threshold, ResultBuilder& result) noexcept
+VisionInference::Status InferenceInstance::Infer(const cv::Mat& image, float threshold, VisionInference::Detail::ResultData& result) noexcept
 {
-	result.Reset();
+	result.classification.clear();
 
-	if (!IsValidImageView(image) ||
+	if (!IsValidImage(image) ||
 		!std::isfinite(threshold) ||
 		threshold < 0.0f ||
 		threshold > 1.0f)
 	{
-		return InferenceStatus::InvalidArgument;
+		return VisionInference::Status::InvalidArgument;
 	}
 
 	if (!IsOpen())
 	{
-		return InferenceStatus::ModelNotOpen;
+		return VisionInference::Status::ModelNotOpen;
 	}
 
 	try
@@ -305,34 +305,34 @@ InferenceStatus InferenceInstance::Infer(const VI_ImageView& image, float thresh
 		m_slot.image = image;
 		m_slot.classificationThreshold = threshold;
 
-		const InferenceStatus preprocessStatus = m_classificationTask.Preprocess(m_slot);
+		const VisionInference::Status preprocessStatus = m_classificationTask.Preprocess(m_slot);
 
 		// 현재 CPU 전처리는 이미 원본 읽기를 마쳤다.
 		m_slot.image = {};
 
-		if (preprocessStatus != InferenceStatus::Ok)
+		if (preprocessStatus != VisionInference::Status::Ok)
 		{
 			return preprocessStatus;
 		}
 
 		if (!RunTensor())
 		{
-			return InferenceStatus::ExecutionFailed;
+			return VisionInference::Status::ExecutionFailed;
 		}
 
 		return m_classificationTask.BuildResult(m_slot, result);
 	}
 	catch (const std::bad_alloc&)
 	{
-		result.Reset();
+		result.classification.clear();
 		Close();
-		return InferenceStatus::OutOfMemory;
+		return VisionInference::Status::OutOfMemory;
 	}
 	catch (...)
 	{
-		result.Reset();
+		result.classification.clear();
 		Close();
-		return InferenceStatus::InternalError;
+		return VisionInference::Status::InternalError;
 	}
 }
 
@@ -692,9 +692,9 @@ bool InferenceInstance::RunTensor() noexcept
 	}
 
 	// 3. Task가 CPU/GPU 후처리 방식에 맞는 출력 전송을 제출한다.
-	const InferenceStatus postStatus = m_classificationTask.EnqueuePostprocess(m_slot);
+	const VisionInference::Status postStatus = m_classificationTask.EnqueuePostprocess(m_slot);
 
-	if (postStatus != InferenceStatus::Ok)
+	if (postStatus != VisionInference::Status::Ok)
 	{
 		// 이미 제출된 GPU 작업이 있을 수 있으므로 Close에서 대기 후 정리한다.
 		Close();

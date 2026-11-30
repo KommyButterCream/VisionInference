@@ -4,7 +4,7 @@
 
 #include <NvInferRuntime.h> // for nvinfer1::IExecutionContext
 
-#include "VisionInference.h" // for VI_ImageView
+#include <opencv2/core/mat.hpp> // cv::Mat
 #include "InferenceTaskTypes.h" // for ImageTransform
 
 #include <memory> // for std::unique_ptr
@@ -22,9 +22,8 @@ struct ExecutionSlot final
     ExecutionSlot(ExecutionSlot&&) = delete;
     ExecutionSlot& operator=(ExecutionSlot&&) = delete;
 
-    // 현재 동기 호출 동안만 빌려 사용하는 이미지
-    // 비동기 요청을 구현할 때는 입력 풀의 메모리를 연결
-    VI_ImageView image{};
+    // 현재 전처리가 사용하는 이미지 헤더다. 픽셀은 읽기 전용으로 사용한다.
+    cv::Mat image;
 
     float classificationThreshold = 0.0f;
 

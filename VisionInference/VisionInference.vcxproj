@@ -95,7 +95,6 @@
     <ClCompile Include="RequestQueue.cpp" />
     <ClCompile Include="RequestState.cpp" />
     <ClCompile Include="RequestToken.cpp" />
-    <ClCompile Include="VisionInference.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Buffers.h" />
@@ -117,8 +116,6 @@
     <ClInclude Include="RequestToken.h" />
     <ClInclude Include="ResultData.h" />
     <ClInclude Include="TensorTypes.h" />
-    <ClInclude Include="VisionInference.h" />
-    <ClInclude Include="VisionInference.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
