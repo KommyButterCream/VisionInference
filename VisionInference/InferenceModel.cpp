@@ -4,9 +4,14 @@
 #include "InferenceWorker.h"
 #include "RequestQueue.h"
 #include "RequestState.h"
+#include "RequestStatePool.h"
+#include "ResultDataPool.h"
+
+#include <cstddef> // for std::size_t
+#include <limits> // for std::numeric_limits
 
 #include <filesystem> // for std::filesystem::path
-#include <memory> // for std::unique_ptr, std::make_unique, std::make_shared
+#include <memory> // for std::unique_ptr, std::shared_ptr, std::make_unique
 #include <mutex> // for std::mutex, std::lock_guard
 #include <new> // for std::bad_alloc
 #include <utility> // for std::move
@@ -37,6 +42,9 @@ namespace VisionInference::Detail
 		Status m_acceptStatus = Status::ModelNotOpen;
 
 		::InferenceInstance m_instance;
+
+		std::shared_ptr<RequestStatePool> m_statePool;
+        std::shared_ptr<ResultDataPool> m_resultPool;
 		std::unique_ptr<RequestQueue> m_queue;
 		std::unique_ptr<InferenceWorker> m_worker;
 	};
@@ -60,6 +68,10 @@ namespace VisionInference::Detail
 			std::lock_guard<std::mutex> lock{ m_submitMutex };
 
 			m_queue.reset();
+
+			m_statePool.reset();
+            m_resultPool.reset();
+
 			m_acceptStatus = Status::ModelNotOpen;
 		}
 
@@ -100,6 +112,24 @@ namespace VisionInference::Detail
 			return Status::ResourcePreparationFailed;
 		}
 
+		const auto stateCapacity =
+			options.requestStateCapacity == 0
+			? options.maxPendingRequests
+			: options.requestStateCapacity;
+
+		// 실행 한도보다 작은 상태 풀을 설정하지 않도록 한다.
+		if (stateCapacity < options.maxPendingRequests)
+		{
+			return Status::InvalidArgument;
+		}
+
+		auto statePool = RequestStatePool::Create(stateCapacity);
+
+		if (!statePool)
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
 		const Status openStatus = m_instance.Open(enginePath, options.deviceId);
 
 		if (openStatus != Status::Ok)
@@ -107,6 +137,31 @@ namespace VisionInference::Detail
 			m_instance.Close();
 			return openStatus;
 		}
+
+        const std::size_t classCount = m_instance.ClassificationClassCount();
+        constexpr auto maxSize = (std::numeric_limits<std::size_t>::max)();
+        if (classCount == 0 || classCount > maxSize / sizeof(ClassificationScore))
+        {
+            m_instance.Close();
+            return Status::ResourcePreparationFailed;
+        }
+        const auto bytesPerResult = classCount * sizeof(ClassificationScore);
+        auto resultBudget = options.resultBufferBudgetBytes;
+        if (resultBudget == 0)
+        {
+            if (stateCapacity > maxSize / bytesPerResult)
+            {
+                m_instance.Close();
+                return Status::ResourcePreparationFailed;
+            }
+            resultBudget = stateCapacity * bytesPerResult;
+        }
+        auto resultPool = ResultDataPool::Create(classCount, resultBudget);
+        if (!resultPool)
+        {
+            m_instance.Close();
+            return Status::ResourcePreparationFailed;
+        }
 
 		auto worker = InferenceWorker::Create(m_instance, *queue);
 
@@ -117,14 +172,15 @@ namespace VisionInference::Detail
 		}
 
 		{
-			std::lock_guard<std::mutex> submitLock{ m_submitMutex };
+			std::lock_guard<std::mutex> submitLock(m_submitMutex);
 
+			m_statePool = std::move(statePool);
+            m_resultPool = std::move(resultPool);
 			m_queue = std::move(queue);
 			m_worker = std::move(worker);
 
 			m_acceptStatus = Status::Ok;
 		}
-
 		return Status::Ok;
 	}
 
@@ -161,9 +217,30 @@ namespace VisionInference::Detail
 
 		try
 		{
-			auto state = std::make_shared<RequestState>();
+			const Status admissionStatus = m_queue->CheckAdmission();
 
-			request.state = state;
+			if (admissionStatus != Status::Ok)
+			{
+				token.m_submitStatus = admissionStatus;
+				return token;
+			}
+
+			auto state = m_statePool->Acquire();
+
+			if (!state)
+			{
+				token.m_submitStatus = Status::ResourceExhausted;
+				return token;
+			}
+
+            auto data = m_resultPool->Acquire();
+            if (!data)
+            {
+                token.m_submitStatus = Status::ResourceExhausted;
+                return token;
+            }
+            request.result = std::move(data);
+            request.state = state;
 
 			const Status submitStatus = m_queue->TryPush(std::move(request));
 

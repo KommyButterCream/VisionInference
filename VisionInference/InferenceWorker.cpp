@@ -7,7 +7,7 @@
 
 #include <cstdint> // for std::uint8_t
 #include <exception> // for std::terminate
-#include <memory> // for std::unique_ptr, std::shared_ptr, std::make_shared
+#include <memory> // for std::unique_ptr
 #include <mutex> // for std::lock_guard
 #include <new> // for std::bad_alloc
 #include <thread> // for std::thread, std::this_thread::get_id
@@ -71,7 +71,7 @@ namespace VisionInference::Detail
         while (auto request = m_queue.WaitPop())
         {
             Status status = Status::InternalError;
-            std::shared_ptr<ResultData> data;
+            auto data = std::move(request->result);
 
             try
             {
@@ -79,7 +79,7 @@ namespace VisionInference::Detail
                 const cv::Mat image(request->height, request->width, CV_8UC3,
                     const_cast<std::uint8_t*>(request->data), request->strideBytes);
 
-                data = std::make_shared<ResultData>();
+
 
                 status = m_instance.Infer(image, request->options.classificationThreshold, *data);
             }

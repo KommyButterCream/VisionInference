@@ -94,6 +94,8 @@
     <ClCompile Include="InferenceWorker.cpp" />
     <ClCompile Include="RequestQueue.cpp" />
     <ClCompile Include="RequestState.cpp" />
+    <ClCompile Include="ResultDataPool.cpp" />
+    <ClCompile Include="RequestStatePool.cpp" />
     <ClCompile Include="RequestToken.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -113,6 +115,8 @@
     <ClInclude Include="InferenceWorker.h" />
     <ClInclude Include="RequestQueue.h" />
     <ClInclude Include="RequestState.h" />
+    <ClInclude Include="ResultDataPool.h" />
+    <ClInclude Include="RequestStatePool.h" />
     <ClInclude Include="RequestToken.h" />
     <ClInclude Include="ResultData.h" />
     <ClInclude Include="TensorTypes.h" />

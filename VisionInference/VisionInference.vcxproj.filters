@@ -44,6 +44,10 @@
     <ClCompile Include="InferenceModel.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
+    <ClCompile Include="ResultDataPool.cpp" />
+    <ClCompile Include="RequestStatePool.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="InferenceInstance.h">
@@ -101,6 +105,10 @@
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="RequestQueue.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="ResultDataPool.h" />
+    <ClInclude Include="RequestStatePool.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
   </ItemGroup>

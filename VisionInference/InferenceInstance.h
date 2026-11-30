@@ -10,6 +10,7 @@
 #include <memory> // for std::unique_ptr
 #include <cstdint> // for std::int32_t
 #include <filesystem> // for std::filesystem::path
+#include <cstddef> // for std::size_t
 
 // TensorRT가 전달하는 오류, 경고 메시지를 처리하기 위한 로거 클래스
 class TensorRTLogger final : public nvinfer1::ILogger
@@ -35,6 +36,8 @@ public:
 	VisionInference::Status Open(const std::filesystem::path& enginePath, std::int32_t deviceId = 0) noexcept;
 	void Close() noexcept;
 	bool IsOpen() const noexcept;
+
+	[[nodiscard]] std::size_t ClassificationClassCount() const noexcept;
 
 	VisionInference::Status Infer(const cv::Mat& image, float threshold, VisionInference::Detail::ResultData& result) noexcept;
 

@@ -12,6 +12,7 @@
 namespace VisionInference::Detail
 {
     struct RequestState;
+    struct ResultData;
 
     struct InferenceRequest
     {
@@ -26,5 +27,6 @@ namespace VisionInference::Detail
         InferenceOptions options;
 
         std::shared_ptr<RequestState> state;
+        std::shared_ptr<ResultData> result;
     };
 }

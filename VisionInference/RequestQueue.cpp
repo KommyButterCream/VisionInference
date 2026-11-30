@@ -44,7 +44,7 @@ namespace VisionInference::Detail
 			}
 
 			// SetInput 검증과 새 완료 상태 준비를 끝낸 요청만 받는다.
-			if (!request.state || !request.data)
+			if (!request.state || !request.result || !request.data)
 			{
 				return Status::InvalidArgument;
 			}
@@ -143,5 +143,22 @@ namespace VisionInference::Detail
 			m_accepting = false;
 		}
 		m_ready.notify_all();
+	}
+
+	Status RequestQueue::CheckAdmission()
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+
+		if (!m_accepting)
+		{
+			return Status::QueueStopped;
+		}
+
+		if (m_pending >= m_ring.size())
+		{
+			return Status::QueueFull;
+		}
+
+		return Status::Ok;
 	}
 }

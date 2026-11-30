@@ -392,7 +392,7 @@ VisionInference::Status ClassificationTask::EnqueuePostprocess(ExecutionSlot& sl
 
 VisionInference::Status ClassificationTask::BuildResult(const ExecutionSlot& slot, VisionInference::Detail::ResultData& result) const
 {
-	result.classification.clear();
+	result.Reset();
 
 	if (m_configuredOutput.name.empty())
 	{
@@ -428,9 +428,10 @@ VisionInference::Status ClassificationTask::BuildResult(const ExecutionSlot& slo
     }
     try
     {
-        result.classification.resize(1);
+        // 접수 시 확보한 저장소만 사용한다.
+        if (result.classification.size() != 1 || result.classification[0].capacity() < m_classCount)
+            return VisionInference::Status::ResourcePreparationFailed;
         auto& candidates = result.classification[0];
-        candidates.reserve(m_classCount);
         for (std::size_t index = 0; index < output.size(); ++index)
         {
             if (output[index] >= threshold)
@@ -458,12 +459,12 @@ VisionInference::Status ClassificationTask::BuildResult(const ExecutionSlot& slo
 	}
 	catch (const std::bad_alloc&)
 	{
-		result.classification.clear();
+		result.Reset();
 		return VisionInference::Status::OutOfMemory;
 	}
 	catch (...)
 	{
-		result.classification.clear();
+		result.Reset();
 		return VisionInference::Status::PostprocessFailed;
 	}
 }

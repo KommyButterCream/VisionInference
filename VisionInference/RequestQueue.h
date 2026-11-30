@@ -32,6 +32,8 @@ namespace VisionInference::Detail
 
 		void StopAccepting();
 
+		[[nodiscard]] Status CheckAdmission();
+
 	private:
 		explicit RequestQueue(std::size_t capacity);
 

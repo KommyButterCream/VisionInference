@@ -24,6 +24,15 @@ namespace VisionInference
 		// 0은 미설정이며, 새 Open에서는 오류로 처리한다.
 		std::size_t maxPendingRequests = 0;
 
+		// 완료 후 보관 중인 토큰까지 포함한 상태 저장소 개수다.
+		// 0이면 maxPendingRequests와 같은 크기로 생성한다.
+		std::size_t requestStateCapacity = 0;
+
+		// 결과 후보 배열에 사용할 메모리 예산이다.
+		// 0이면 상태 풀 용량 × 이미지당 최대 결과 크기로 계산한다.
+		// 객체 자체와 shared_ptr 관리 메모리는 포함하지 않는다.
+		std::size_t resultBufferBudgetBytes = 0;
+
 		std::size_t executionSlotCount = 1;
 
 		std::size_t maxBatchSize = 1;

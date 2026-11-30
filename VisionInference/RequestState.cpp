@@ -77,4 +77,10 @@ namespace VisionInference::Detail
 
 		return m_result;
 	}
+
+	void RequestState::ResetForReuse() noexcept
+	{
+		m_result = {};
+		m_completed = false;
+	}
 }

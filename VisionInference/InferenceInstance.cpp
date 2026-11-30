@@ -282,9 +282,27 @@ bool InferenceInstance::IsOpen() const noexcept
 		m_slot.stream.Get() != nullptr;
 }
 
+std::size_t InferenceInstance::ClassificationClassCount() const noexcept
+{
+	if (!IsOpen())
+	{
+		return 0;
+	}
+
+	// 현재 지원하는 분류 출력은 [1, classCount]다.
+	if (m_outputInfo.shape.nbDims != 2 ||
+		m_outputInfo.shape.d[0] != 1 ||
+		m_outputInfo.shape.d[1] <= 0)
+	{
+		return 0;
+	}
+
+	return static_cast<std::size_t>(m_outputInfo.shape.d[1]);
+}
+
 VisionInference::Status InferenceInstance::Infer(const cv::Mat& image, float threshold, VisionInference::Detail::ResultData& result) noexcept
 {
-	result.classification.clear();
+	result.Reset();
 
 	if (!IsValidImage(image) ||
 		!std::isfinite(threshold) ||
@@ -324,13 +342,13 @@ VisionInference::Status InferenceInstance::Infer(const cv::Mat& image, float thr
 	}
 	catch (const std::bad_alloc&)
 	{
-		result.classification.clear();
+		result.Reset();
 		Close();
 		return VisionInference::Status::OutOfMemory;
 	}
 	catch (...)
 	{
-		result.classification.clear();
+		result.Reset();
 		Close();
 		return VisionInference::Status::InternalError;
 	}
