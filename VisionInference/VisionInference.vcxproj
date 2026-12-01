@@ -17,6 +17,7 @@
     <ClInclude Include="InferenceInstance.h" />
     <ClInclude Include="InferenceInterface.h" />
     <ClInclude Include="InferenceOptions.h" />
+    <ClInclude Include="InferenceRequest.h" />
     <ClInclude Include="InferenceResult.h" />
     <ClInclude Include="InferenceSession.h" />
     <ClInclude Include="InferenceTypes.h" />
@@ -26,6 +27,9 @@
     <ClCompile Include="Buffers.cpp" />
     <ClCompile Include="ClassificationTask.cpp" />
     <ClCompile Include="InferenceInstance.cpp" />
+    <ClCompile Include="InferenceRequest.cpp" />
+    <ClCompile Include="InferenceResult.cpp" />
+    <ClCompile Include="RequestToken.cpp" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>

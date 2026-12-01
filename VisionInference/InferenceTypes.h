@@ -31,7 +31,8 @@ namespace VisionInference
     {
         Ready,
         Timeout,
-        InvalidToken
+        InvalidToken,
+        Failed
     };
 
     enum class TaskKind
