@@ -10,6 +10,14 @@
       <Platform>x64</Platform>
     </ProjectConfiguration>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Export.h" />
+    <ClInclude Include="InferenceOptions.h" />
+    <ClInclude Include="InferenceResult.h" />
+    <ClInclude Include="InferenceSession.h" />
+    <ClInclude Include="InferenceTypes.h" />
+    <ClInclude Include="RequestToken.h" />
+  </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
