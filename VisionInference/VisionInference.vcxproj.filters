@@ -44,6 +44,9 @@
     <ClInclude Include="InferenceRequest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="RequestPool.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Buffers.cpp">
@@ -62,6 +65,9 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="RequestToken.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="RequestPool.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>
