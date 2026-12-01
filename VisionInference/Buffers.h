@@ -1,0 +1,158 @@
+#pragma once
+
+#include <NvInferRuntime.h> // for nvinfer1::Dims, nvinfer1::DataType
+#include <cuda_runtime_api.h> // for cudaError_t, cudaStream_t
+
+#include <cstddef> // for std::size_t
+#include <span> // for std::span
+#include <string> // for std::string
+#include <vector> // for std::vector
+
+namespace VisionInference::Detail
+{
+    [[nodiscard]] bool CheckCuda(cudaError_t status, const char* operation) noexcept;
+
+
+    class DeviceBuffer final
+    {
+    public:
+        DeviceBuffer() noexcept = default;
+        ~DeviceBuffer() noexcept;
+
+        DeviceBuffer(const DeviceBuffer&) = delete;
+        DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+
+        DeviceBuffer(DeviceBuffer&&) = delete;
+        DeviceBuffer& operator=(DeviceBuffer&&) = delete;
+
+    public:
+        [[nodiscard]] bool Allocate(std::size_t byteSize, int deviceId) noexcept;
+
+        void Reset() noexcept;
+
+        [[nodiscard]] void* Data() noexcept
+        {
+            return m_data;
+        }
+
+        [[nodiscard]] const void* Data() const noexcept
+        {
+            return m_data;
+        }
+
+        [[nodiscard]] std::size_t SizeBytes() const noexcept
+        {
+            return m_byteSize;
+        }
+
+    private:
+        void* m_data = nullptr;
+        std::size_t m_byteSize = 0;
+        int m_deviceId = -1;
+    };
+
+    class CudaStream final
+    {
+    public:
+        CudaStream() noexcept = default;
+        ~CudaStream() noexcept;
+
+        CudaStream(const CudaStream&) = delete;
+        CudaStream& operator=(const CudaStream&) = delete;
+
+        CudaStream(CudaStream&&) = delete;
+        CudaStream& operator=(CudaStream&&) = delete;
+
+    public:
+        [[nodiscard]] bool Create(int deviceId) noexcept;
+        [[nodiscard]] bool Synchronize() const noexcept;
+        void Reset() noexcept;
+        [[nodiscard]] cudaStream_t Get() const noexcept
+        {
+            return m_stream;
+        }
+
+    private:
+        cudaStream_t m_stream = nullptr;
+        int m_deviceId = -1;
+    };
+
+    class TensorBuffer final
+    {
+    public:
+        TensorBuffer() noexcept = default;
+        ~TensorBuffer() noexcept = default;
+
+        TensorBuffer(const TensorBuffer&) = delete;
+        TensorBuffer& operator=(const TensorBuffer&) = delete;
+
+        TensorBuffer(TensorBuffer&&) = delete;
+        TensorBuffer& operator=(TensorBuffer&&) = delete;
+
+    public:
+        [[nodiscard]] bool SetInfo(
+            const char* name,
+            const nvinfer1::Dims& shape,
+            nvinfer1::DataType dataType);
+
+        [[nodiscard]] bool Allocate(int deviceId);
+
+        void Reset() noexcept;
+
+        [[nodiscard]] const std::string& Name() const noexcept
+        {
+            return m_name;
+        }
+
+        [[nodiscard]] const nvinfer1::Dims& Shape() const noexcept
+        {
+            return m_shape;
+        }
+
+        [[nodiscard]] nvinfer1::DataType DataType() const noexcept
+        {
+            return m_dataType;
+        }
+
+        [[nodiscard]] std::size_t ElementCount() const noexcept
+        {
+            return m_elementCount;
+        }
+
+        [[nodiscard]] std::size_t SizeBytes() const noexcept
+        {
+            return m_byteSize;
+        }
+
+        [[nodiscard]] std::span<float> Host() noexcept
+        {
+            return m_host;
+        }
+
+        [[nodiscard]] std::span<const float> Host() const noexcept
+        {
+            return m_host;
+        }
+
+        [[nodiscard]] void* DeviceData() noexcept
+        {
+            return m_device.Data();
+        }
+
+        [[nodiscard]] const void* DeviceData() const noexcept
+        {
+            return m_device.Data();
+        }
+
+    private:
+        std::string m_name;
+        nvinfer1::Dims m_shape{};
+        nvinfer1::DataType m_dataType = nvinfer1::DataType::kFLOAT;
+
+        std::size_t m_elementCount = 0;
+        std::size_t m_byteSize = 0;
+
+        std::vector<float> m_host;
+        DeviceBuffer m_device;
+    };
+}

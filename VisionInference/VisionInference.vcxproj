@@ -11,12 +11,16 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Buffers.h" />
     <ClInclude Include="Export.h" />
     <ClInclude Include="InferenceOptions.h" />
     <ClInclude Include="InferenceResult.h" />
     <ClInclude Include="InferenceSession.h" />
     <ClInclude Include="InferenceTypes.h" />
     <ClInclude Include="RequestToken.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Buffers.cpp" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
