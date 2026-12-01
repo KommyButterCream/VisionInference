@@ -1,18 +1,21 @@
 #include "InferenceInstance.h"
 #include "Buffers.h"
 #include "InferenceInterface.h"
+#include "ClassificationTask.h"
 
-#include <cuda_runtime_api.h> // for cudaGetDeviceCount, cudaSetDevice
+#include <cuda_runtime_api.h> // for cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
 #include <NvInferRuntime.h> // for nvinfer1::ILogger, nvinfer1::IRuntime, nvinfer1::ICudaEngine, nvinfer1::IExecutionContext
 
+#include <exception> // for std::exception
+#include <new> // for std::bad_alloc
 #include <cstdio> // for std::fprintf, stderr
 #include <cstdint> // for std::int32_t
-#include <memory> // for std::unique_ptr
+#include <memory> // for std::unique_ptr, std::make_unique
 #include <vector> // for std::vector
 #include <cstddef> // for std::size_t
 #include <fstream> // for std::ifstream, std::ios, std::streamoff, std::streamsize
 #include <limits> // for std::numeric_limits
-#include <utility> // for std::cmp_greater
+#include <utility> // for std::cmp_greater, std::move
 
 namespace VisionInference::Detail
 {
@@ -40,6 +43,8 @@ namespace VisionInference::Detail
 	{
 		std::int32_t deviceId = -1;
 
+		bool executionFailed = false;
+
 		TensorRTLogger logger;
 
 		std::unique_ptr<nvinfer1::IRuntime> runtime;
@@ -61,6 +66,99 @@ namespace VisionInference::Detail
 		static_cast<void>(Close());
 	}
 
+	Status InferenceInstance::Open(const std::filesystem::path& enginePath, const ModelOptions& options) noexcept
+	{
+		const Status closeStatus = Close();
+
+		if (closeStatus != Status::Ok)
+		{
+			return closeStatus;
+		}
+
+		if (enginePath.empty() || options.deviceId < 0)
+		{
+			return Status::InvalidArgument;
+		}
+
+		if (options.taskKind != TaskKind::Classification)
+		{
+			return Status::UnsupportedModel;
+		}
+
+		if (options.preprocessBackend != ProcessingBackend::Cpu ||
+			options.postprocessBackend != ProcessingBackend::Cpu ||
+			options.hostMemoryMode != HostMemoryMode::Pageable)
+		{
+			return Status::UnsupportedOption;
+		}
+
+		try
+		{
+			auto resources = std::make_unique<TensorRTResources>();
+
+			std::unique_ptr<InferenceInterface> task = std::make_unique<ClassificationTask>();
+
+			Status status = PrepareEngine(enginePath, options.deviceId, *resources);
+
+			if (status != Status::Ok)
+			{
+				return status;
+			}
+
+			status = PrepareTensorInfo(*resources);
+
+			if (status != Status::Ok)
+			{
+				return status;
+			}
+
+			status = task->Configure(resources->inputs, resources->outputs, options);
+
+			if (status != Status::Ok)
+			{
+				return status;
+			}
+
+			status = PrepareExecution(*resources);
+
+			if (status != Status::Ok)
+			{
+				return status;
+			}
+
+			m_resources = std::move(resources);
+			m_task = std::move(task);
+
+			return Status::Ok;
+		}
+		catch (const std::bad_alloc& exception)
+		{
+			std::fprintf(
+				stderr,
+				"[VisionInference] Open allocation failed: %s\n",
+				exception.what());
+
+			return Status::OutOfMemory;
+		}
+		catch (const std::exception& exception)
+		{
+			std::fprintf(
+				stderr,
+				"[VisionInference] Open failed: %s\n",
+				exception.what());
+
+			return Status::InternalError;
+		}
+		catch (...)
+		{
+			std::fprintf(
+				stderr,
+				"[VisionInference] Open failed: unknown exception.\n");
+
+			return Status::InternalError;
+		}
+	}
+
 	Status InferenceInstance::Close() noexcept
 	{
 		Status status = Status::Ok;
@@ -69,7 +167,9 @@ namespace VisionInference::Detail
 		{
 			if (m_resources->deviceId >= 0)
 			{
-				if (!CheckCuda(cudaSetDevice(m_resources->deviceId), "cudaSetDevice during model close"))
+				if (!CheckCuda(
+					cudaSetDevice(m_resources->deviceId),
+					"cudaSetDevice during model close"))
 				{
 					status = Status::ExecutionFailed;
 				}
@@ -94,6 +194,137 @@ namespace VisionInference::Detail
 		return m_resources != nullptr && m_task != nullptr;
 	}
 
+	Status InferenceInstance::Inference(
+		const cv::Mat& image,
+		const InferenceOptions& options,
+		std::vector<ClassificationScore>& result) noexcept
+	{
+		result.clear();
+
+		if (!IsOpen())
+		{
+			return Status::ModelNotOpen;
+		}
+
+		auto& resources = *m_resources;
+
+		if (resources.executionFailed)
+		{
+			return Status::ExecutionFailed;
+		}
+
+		const Status optionStatus = ValidateOptions(options);
+
+		if (optionStatus != Status::Ok)
+		{
+			return optionStatus;
+		}
+
+		// 현재 결과 계약은 단일 이미지 분류이다.
+		if (resources.outputs.size() != 1 ||
+			result.capacity() < resources.outputs[0].ElementCount())
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		if (!CheckCuda(cudaSetDevice(resources.deviceId), "cudaSetDevice during inference"))
+		{
+			resources.executionFailed = true;
+			return Status::ExecutionFailed;
+		}
+
+		const Status preprocessStatus = m_task->Preprocess(image, resources.inputs);
+
+		if (preprocessStatus != Status::Ok)
+		{
+			return preprocessStatus;
+		}
+
+		const auto failExecution = [&resources]() noexcept
+			{
+				resources.executionFailed = true;
+				static_cast<void>(resources.stream.Synchronize());
+				return Status::ExecutionFailed;
+			};
+
+		for (auto& input : resources.inputs)
+		{
+			if (!CheckCuda(
+				cudaMemcpyAsync(
+					input.DeviceData(),
+					input.Host().data(),
+					input.SizeBytes(),
+					cudaMemcpyHostToDevice,
+					resources.stream.Get()),
+				"input cudaMemcpyAsync"))
+			{
+				return failExecution();
+			}
+		}
+
+		if (!resources.context->enqueueV3(resources.stream.Get()))
+		{
+			std::fprintf(
+				stderr,
+				"[VisionInference] TensorRT enqueueV3 failed.\n");
+
+			return failExecution();
+		}
+
+		for (auto& output : resources.outputs)
+		{
+			if (!CheckCuda(
+				cudaMemcpyAsync(
+					output.Host().data(),
+					output.DeviceData(),
+					output.SizeBytes(),
+					cudaMemcpyDeviceToHost,
+					resources.stream.Get()),
+				"output cudaMemcpyAsync"))
+			{
+				return failExecution();
+			}
+		}
+
+		if (!resources.stream.Synchronize())
+		{
+			resources.executionFailed = true;
+			return Status::ExecutionFailed;
+		}
+
+		return m_task->Postprocess(resources.outputs, options, result);
+	}
+
+	std::size_t InferenceInstance::ClassificationClassCount() const noexcept
+	{
+		if (!IsOpen() || m_resources->outputs.size() != 1)
+		{
+			return 0;
+		}
+
+		const auto& output = m_resources->outputs[0];
+		const auto& shape = output.Shape();
+
+		if (shape.nbDims != 2 ||
+			shape.d[0] != 1 ||
+			shape.d[1] <= 0)
+		{
+			return 0;
+		}
+
+		return output.ElementCount();
+	}
+
+	Status InferenceInstance::ValidateOptions(const InferenceOptions& options) const noexcept
+	{
+		if (!IsOpen())
+		{
+			return Status::ModelNotOpen;
+		}
+
+		return m_task->ValidateOptions(options);
+	}
+
 	Status InferenceInstance::PrepareEngine(
 		const std::filesystem::path& enginePath,
 		int deviceId,
@@ -110,7 +341,7 @@ namespace VisionInference::Detail
 		{
 			return Status::InvalidArgument;
 		}
-		
+
 		int deviceCount = 0;
 
 		if (!CheckCuda(cudaGetDeviceCount(&deviceCount), "cudaGetDeviceCount"))

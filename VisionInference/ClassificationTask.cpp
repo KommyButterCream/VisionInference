@@ -1,8 +1,18 @@
 #include "ClassificationTask.h"
 
-#include <cstdint> // for std::int32_t
+#include <opencv2/core.hpp> // for cv::Mat, cv::Rect, cv::Size, cv::Vec3b, CV_8UC3
+#include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
+
+#include <algorithm> // for std::min
+#include <cstddef> // for std::size_t
+#include <new> // for std::bad_alloc
+#include <cstdint> // for std::int32_t, std::int64_t
 #include <limits> // for std::numeric_limits
 #include <span> // for std::span
+#include <algorithm> // for std::min, std::sort
+#include <cmath> // for std::isfinite
+#include <variant> // for std::get_if
+#include <vector> // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -74,5 +84,228 @@ namespace VisionInference::Detail
         m_classCount = output.ElementCount();
 
         return Status::Ok;
+    }
+
+    Status ClassificationTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs) const noexcept
+    {
+        if (m_targetSize <= 0 || m_inputElementCount == 0)
+        {
+            return Status::ModelNotOpen;
+        }
+
+        if (image.empty() ||
+            image.dims != 2 ||
+            image.type() != CV_8UC3 ||
+            image.rows <= 0 ||
+            image.cols <= 0 ||
+            image.step[0] < static_cast<std::size_t>(image.cols) * 3)
+        {
+            return Status::InvalidArgument;
+        }
+
+        if (inputs.size() != 1)
+        {
+            return Status::InvalidArgument;
+        }
+
+        auto& input = inputs[0];
+        const auto& shape = input.Shape();
+
+        if (input.DataType() != nvinfer1::DataType::kFLOAT ||
+            shape.nbDims != 4 ||
+            shape.d[0] != 1 ||
+            shape.d[1] != 3 ||
+            shape.d[2] != m_targetSize ||
+            shape.d[3] != m_targetSize ||
+            input.ElementCount() != m_inputElementCount ||
+            input.Host().size() != m_inputElementCount)
+        {
+            return Status::InvalidArgument;
+        }
+
+        try
+        {
+            // 짧은 변을 목표 크기에 맞추고 종횡비를 유지한다.
+            const int shortSide = (std::min)(image.cols, image.rows);
+
+            const std::int64_t resizedWidth = static_cast<std::int64_t>(image.cols) * m_targetSize / shortSide;
+            const std::int64_t resizedHeight = static_cast<std::int64_t>(image.rows) * m_targetSize / shortSide;
+
+            if (resizedWidth > (std::numeric_limits<int>::max)() || resizedHeight > (std::numeric_limits<int>::max)())
+            {
+                return Status::InvalidArgument;
+            }
+
+            cv::Mat resized;
+
+            cv::resize(
+                image,
+                resized,
+                cv::Size(static_cast<int>(resizedWidth), static_cast<int>(resizedHeight)),
+                0.0,
+                0.0,
+                cv::INTER_LINEAR);
+
+            // 기존 기준과 동일하게 중앙 좌표의 .5를 짝수 쪽으로 반올림한다.
+            const auto centerOffset = [](int difference) noexcept
+                {
+                    const int half = difference / 2;
+                    return half + ((difference % 2 != 0 && half % 2 != 0) ? 1 : 0);
+                };
+
+            const int left = centerOffset(resized.cols - m_targetSize);
+            const int top = centerOffset(resized.rows - m_targetSize);
+
+            const cv::Mat cropped = resized(cv::Rect(left, top, m_targetSize, m_targetSize));
+
+            const std::size_t planeSize = m_inputElementCount / 3;
+            auto host = input.Host();
+
+            float* const red = host.data();
+            float* const green = red + planeSize;
+            float* const blue = green + planeSize;
+
+            constexpr float scale = 1.0f / 255.0f;
+
+            for (int y = 0; y < m_targetSize; ++y)
+            {
+                const cv::Vec3b* row = cropped.ptr<cv::Vec3b>(y);
+
+                for (int x = 0; x < m_targetSize; ++x)
+                {
+                    const std::size_t index = static_cast<std::size_t>(y) * m_targetSize + x;
+
+                    // BGR uint8 픽셀을 RGB 채널별 float 배열로 변환한다.
+                    red[index] = row[x][2] * scale;
+                    green[index] = row[x][1] * scale;
+                    blue[index] = row[x][0] * scale;
+                }
+            }
+
+            return Status::Ok;
+        }
+        catch (const std::bad_alloc&)
+        {
+            return Status::OutOfMemory;
+        }
+        catch (...)
+        {
+            return Status::PreprocessFailed;
+        }
+    }
+
+    Status ClassificationTask::ValidateOptions(const InferenceOptions& options) const noexcept
+    {
+        if (m_targetSize <= 0 || m_classCount == 0)
+        {
+            return Status::ModelNotOpen;
+        }
+
+        const auto* classification = std::get_if<ClassificationOptions>(&options);
+
+        if (classification == nullptr)
+        {
+            return Status::InvalidArgument;
+        }
+
+        const float threshold = classification->threshold;
+
+        if (!std::isfinite(threshold) ||
+            threshold < 0.0f ||
+            threshold > 1.0f)
+        {
+            return Status::InvalidArgument;
+        }
+
+        return Status::Ok;
+    }
+
+    Status ClassificationTask::Postprocess(
+        std::span<const TensorBuffer> outputs,
+        const InferenceOptions& options,
+        std::vector<ClassificationScore>& result) const noexcept
+    {
+        result.clear();
+
+        const Status optionStatus = ValidateOptions(options);
+
+        if (optionStatus != Status::Ok)
+        {
+            return optionStatus;
+        }
+
+        if (outputs.size() != 1)
+        {
+            return Status::InvalidArgument;
+        }
+
+        const auto& output = outputs[0];
+        const auto& shape = output.Shape();
+
+        if (output.DataType() != nvinfer1::DataType::kFLOAT ||
+            shape.nbDims != 2 ||
+            shape.d[0] != 1 ||
+            shape.d[1] != static_cast<std::int64_t>(m_classCount) ||
+            output.ElementCount() != m_classCount ||
+            output.Host().size() != m_classCount)
+        {
+            return Status::InvalidArgument;
+        }
+
+        const auto scores = output.Host();
+
+        for (const float score : scores)
+        {
+            if (!std::isfinite(score) || score < 0.0f || score > 1.0f)
+            {
+                return Status::PostprocessFailed;
+            }
+        }
+
+        if (result.capacity() < m_classCount)
+        {
+            return Status::ResourcePreparationFailed;
+        }
+
+        const auto* classification = std::get_if<ClassificationOptions>(&options);
+        const float threshold = classification->threshold;
+
+        try
+        {
+            for (std::size_t index = 0; index < scores.size(); ++index)
+            {
+                if (scores[index] >= threshold)
+                {
+                    result.push_back(ClassificationScore{ static_cast<std::int32_t>(index), scores[index] });
+                }
+            }
+
+            std::sort(
+                result.begin(),
+                result.end(),
+                [](const ClassificationScore& left,
+                    const ClassificationScore& right) noexcept
+                {
+                    if (left.score != right.score)
+                    {
+                        return left.score > right.score;
+                    }
+
+                    // 동점이면 classId가 작은 후보를 먼저 둔다.
+                    return left.classId < right.classId;
+                });
+
+            return Status::Ok;
+        }
+        catch (const std::bad_alloc&)
+        {
+            result.clear();
+            return Status::OutOfMemory;
+        }
+        catch (...)
+        {
+            result.clear();
+            return Status::PostprocessFailed;
+        }
     }
 }

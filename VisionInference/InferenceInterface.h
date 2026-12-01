@@ -1,10 +1,15 @@
 #pragma once
 
+#include <opencv2/core/mat.hpp> // for cv::Mat
+
 #include "InferenceTypes.h"
 #include "InferenceOptions.h"
 #include "Buffers.h"
+#include "InferenceResult.h"
 
+#include <vector> // for std::vector
 #include <span> // for std::span
+
 
 namespace VisionInference::Detail
 {
@@ -18,5 +23,21 @@ namespace VisionInference::Detail
 			std::span<const TensorBuffer> inputs,
 			std::span<const TensorBuffer> outputs,
 			const ModelOptions& options) noexcept = 0;
+
+		// 원본 이미지를 읽고 입력 버퍼의 CPU 작업 메모리에 기록한다.
+		[[nodiscard]] virtual Status Preprocess(
+			const cv::Mat& image,
+			std::span<TensorBuffer> inputs) const noexcept = 0;
+
+		// 요청 접수 전에 호출하며 Task의 상태를 변경하지 않는다.
+		[[nodiscard]] virtual Status ValidateOptions(
+			const InferenceOptions& options) const noexcept = 0;
+
+		// D2H 복사와 GPU 완료 대기가 끝난 뒤 호출한다.
+		// result의 저장 공간은 호출자가 미리 확보한다.
+		[[nodiscard]] virtual Status Postprocess(
+			std::span<const TensorBuffer> outputs,
+			const InferenceOptions& options,
+			std::vector<ClassificationScore>& result) const noexcept = 0;
 	};
 }

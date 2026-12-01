@@ -1,10 +1,15 @@
 #pragma once
 
+#include <opencv2/core/mat.hpp> // for cv::Mat
+
+#include "InferenceResult.h"
 #include "InferenceTypes.h"
 #include "InferenceOptions.h"
 
 #include <filesystem> // for std::filesystem::path
 #include <memory> // for std::unique_ptr
+#include <vector> // for std::vector
+#include <cstddef> // for std::size_t
 
 namespace VisionInference::Detail
 {
@@ -31,6 +36,15 @@ namespace VisionInference::Detail
         [[nodiscard]] Status Close() noexcept;
 
         [[nodiscard]] bool IsOpen() const noexcept;
+
+        [[nodiscard]] Status Inference(
+            const cv::Mat& image,
+            const InferenceOptions& options,
+            std::vector<ClassificationScore>& result) noexcept;
+
+        [[nodiscard]] std::size_t ClassificationClassCount() const noexcept;
+
+        [[nodiscard]] Status ValidateOptions(const InferenceOptions& options) const noexcept;
 
     private:
         Status PrepareEngine(
