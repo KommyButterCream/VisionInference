@@ -39,13 +39,21 @@ namespace VisionInference::Detail
 		}
 	};
 
+	namespace
+	{
+		TensorRTLogger& GetTensorRTLogger()
+		{
+			// TensorRT 종료 과정의 참조를 위해 최초 생성 후 삭제하지 않는다.
+			static TensorRTLogger* const logger = new TensorRTLogger;
+			return *logger;
+		}
+	}
+
 	struct TensorRTResources final
 	{
 		std::int32_t deviceId = -1;
 
 		bool executionFailed = false;
-
-		TensorRTLogger logger;
 
 		std::unique_ptr<nvinfer1::IRuntime> runtime;
 		std::unique_ptr<nvinfer1::ICudaEngine> engine;
@@ -392,7 +400,7 @@ namespace VisionInference::Detail
 			return Status::FileReadFailed;
 		}
 
-		resources.runtime.reset(nvinfer1::createInferRuntime(resources.logger));
+		resources.runtime.reset(nvinfer1::createInferRuntime(GetTensorRTLogger()));
 
 		if (!resources.runtime)
 		{

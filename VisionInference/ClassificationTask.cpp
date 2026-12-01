@@ -3,7 +3,6 @@
 #include <opencv2/core.hpp> // for cv::Mat, cv::Rect, cv::Size, cv::Vec3b, CV_8UC3
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
 
-#include <algorithm> // for std::min
 #include <cstddef> // for std::size_t
 #include <new> // for std::bad_alloc
 #include <cstdint> // for std::int32_t, std::int64_t
