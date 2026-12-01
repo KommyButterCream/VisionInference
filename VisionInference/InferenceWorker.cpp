@@ -12,6 +12,7 @@
 #include <new> // for std::bad_alloc
 #include <thread> // for std::thread, std::this_thread::get_id
 #include <utility> // for std::move
+#include <variant> // for std::get_if
 
 namespace VisionInference::Detail
 {
@@ -80,8 +81,16 @@ namespace VisionInference::Detail
                     const_cast<std::uint8_t*>(request->data), request->strideBytes);
 
 
+                const auto* classification = std::get_if<ClassificationOptions>(&request->options);
 
-                status = m_instance.Infer(image, request->options.classificationThreshold, *data);
+                if (classification == nullptr)
+                {
+                    status = Status::InvalidArgument;
+                }
+                else
+                {
+                    status = m_instance.Infer(image, classification->threshold, *data);
+                }
             }
             catch (const std::bad_alloc&)
             {

@@ -41,7 +41,7 @@
     <ClCompile Include="RequestQueue.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="InferenceModel.cpp">
+    <ClCompile Include="InferenceSession.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="ResultDataPool.cpp" />
@@ -92,7 +92,7 @@
     <ClInclude Include="InferenceOptions.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="InferenceModel.h">
+    <ClInclude Include="InferenceSession.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="RequestToken.h">

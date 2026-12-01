@@ -1,4 +1,4 @@
-#include "InferenceModel.h"
+#include "InferenceSession.h"
 #include "InferenceInstance.h"
 #include "InferenceRequest.h"
 #include "InferenceWorker.h"
@@ -18,10 +18,10 @@
 
 namespace VisionInference::Detail
 {
-	class InferenceModelImpl final
+	class InferenceSessionImpl final
 	{
 	public:
-		~InferenceModelImpl() noexcept
+		~InferenceSessionImpl() noexcept
 		{
 			Close();
 		}
@@ -49,7 +49,7 @@ namespace VisionInference::Detail
 		std::unique_ptr<InferenceWorker> m_worker;
 	};
 
-	void InferenceModelImpl::CloseResources() noexcept
+	void InferenceSessionImpl::CloseResources() noexcept
 	{
 		{
 			std::lock_guard<std::mutex> lock{ m_submitMutex };
@@ -78,7 +78,7 @@ namespace VisionInference::Detail
 		m_instance.Close();
 	}
 	
-	Status InferenceModelImpl::Open(const std::filesystem::path& enginePath, const ModelOptions& options) noexcept
+	Status InferenceSessionImpl::Open(const std::filesystem::path& enginePath, const ModelOptions& options) noexcept
 	{
 		std::lock_guard<std::mutex> lock(m_lifecycleMutex);
 
@@ -184,7 +184,7 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
-	Status InferenceModelImpl::Close() noexcept
+	Status InferenceSessionImpl::Close() noexcept
 	{
 		std::lock_guard<std::mutex> lock(m_lifecycleMutex);
 
@@ -193,7 +193,7 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
-	RequestToken InferenceModelImpl::InferenceAsync(const cv::Mat& image, const InferenceOptions& options) noexcept
+	RequestToken InferenceSessionImpl::InferenceAsync(const cv::Mat& image, const InferenceOptions& options) noexcept
 	{
 		RequestToken token;
 
@@ -267,29 +267,29 @@ namespace VisionInference::Detail
 
 namespace VisionInference
 {
-	InferenceModel::InferenceModel()
-		: m_impl(std::make_unique<Detail::InferenceModelImpl>())
+	InferenceSession::InferenceSession()
+		: m_impl(std::make_unique<Detail::InferenceSessionImpl>())
 	{
 	}
 
-	InferenceModel::~InferenceModel() noexcept = default;
+	InferenceSession::~InferenceSession() noexcept = default;
 
-	Status InferenceModel::Open(const std::filesystem::path& enginePath, const ModelOptions& options) noexcept
+	Status InferenceSession::Open(const std::filesystem::path& enginePath, const ModelOptions& options) noexcept
 	{
 		return m_impl->Open(enginePath, options);
 	}
 
-	Status InferenceModel::Close() noexcept
+	Status InferenceSession::Close() noexcept
 	{
 		return m_impl->Close();
 	}
 
-	RequestToken InferenceModel::InferenceAsync(const cv::Mat& image, const InferenceOptions& options) noexcept
+	RequestToken InferenceSession::InferenceAsync(const cv::Mat& image, const InferenceOptions& options) noexcept
 	{
 		return m_impl->InferenceAsync(image, options);
 	}
 
-	InferenceResult InferenceModel::Inference(const cv::Mat& image, const InferenceOptions& options) noexcept
+	InferenceResult InferenceSession::Inference(const cv::Mat& image, const InferenceOptions& options) noexcept
 	{
 		// 비동기와 동일한 접수 한도·순서·실패 경로를 사용한다.
 		return InferenceAsync(image, options).GetResult();

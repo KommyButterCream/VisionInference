@@ -88,7 +88,7 @@
     <ClCompile Include="ClassificationTask.cpp" />
     <ClCompile Include="ExecutionSlot.cpp" />
     <ClCompile Include="InferenceInstance.cpp" />
-    <ClCompile Include="InferenceModel.cpp" />
+    <ClCompile Include="InferenceSession.cpp" />
     <ClCompile Include="InferenceRequest.cpp" />
     <ClCompile Include="InferenceResult.cpp" />
     <ClCompile Include="InferenceWorker.cpp" />
@@ -106,7 +106,7 @@
     <ClInclude Include="ImageValidation.h" />
     <ClInclude Include="InferenceInstance.h" />
     <ClInclude Include="InferenceInterface.h" />
-    <ClInclude Include="InferenceModel.h" />
+    <ClInclude Include="InferenceSession.h" />
     <ClInclude Include="InferenceOptions.h" />
     <ClInclude Include="InferenceRequest.h" />
     <ClInclude Include="InferenceResult.h" />

@@ -5,6 +5,7 @@
 
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::int32_t
+#include <variant> // for std::variant
 
 namespace VisionInference
 {
@@ -38,9 +39,22 @@ namespace VisionInference
 		std::size_t maxBatchSize = 1;
 	};
 
-	// 호출마다 달라질 수 있는 설정
-	struct InferenceOptions
+	// 호출마다 달라지는 분류 조건이다.
+	struct ClassificationOptions
 	{
-		float classificationThreshold = 0.0f;
+		float threshold = 0.0f;
 	};
+
+	// 실제 검출·분할 조건은 해당 Task 구현 전에 확정한다.
+	struct DetectionOptions
+	{
+
+	};
+
+	struct SegmentationOptions
+	{
+
+	};
+
+	using InferenceOptions = std::variant<ClassificationOptions, DetectionOptions, SegmentationOptions>;
 }

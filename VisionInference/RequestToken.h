@@ -12,7 +12,7 @@ namespace VisionInference
     namespace Detail
     {
         struct RequestState;
-        class InferenceModelImpl;
+        class InferenceSessionImpl;
     }
 
     class RequestToken final
@@ -37,7 +37,7 @@ namespace VisionInference
         [[nodiscard]] VI_API InferenceResult GetResult() const noexcept;
 
     private:
-        friend class Detail::InferenceModelImpl;
+        friend class Detail::InferenceSessionImpl;
 
         VisionInference::Status m_submitStatus = VisionInference::Status::InvalidArgument;
 
