@@ -151,7 +151,7 @@ namespace VisionInference::Detail
             return false;
         }
 
-        if(name == nullptr ||
+        if (name == nullptr ||
             name[0] == '\0' ||
             dataType != nvinfer1::DataType::kFLOAT ||
             shape.nbDims <= 0 ||
@@ -196,6 +196,8 @@ namespace VisionInference::Detail
         m_dataType = dataType;
         m_elementCount = elementCount;
         m_byteSize = elementCount * sizeof(float);
+
+        return true;
     }
 
     bool TensorBuffer::Allocate(int deviceId)

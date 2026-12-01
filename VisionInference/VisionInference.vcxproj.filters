@@ -32,9 +32,24 @@
     <ClInclude Include="Buffers.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="InferenceInstance.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="InferenceInterface.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassificationTask.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Buffers.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="InferenceInstance.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassificationTask.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>
