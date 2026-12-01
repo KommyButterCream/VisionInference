@@ -29,6 +29,9 @@
     <ClInclude Include="InferenceSession.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="InferenceSessionImpl.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="Buffers.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -68,6 +71,12 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="RequestPool.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="InferenceSession.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="InferenceSessionImpl.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>

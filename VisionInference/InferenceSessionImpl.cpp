@@ -1,0 +1,320 @@
+#include "InferenceSessionImpl.h"
+
+#include "InferenceRequest.h"
+#include "RequestPool.h"
+
+#include <cstddef> // for std::size_t
+#include <filesystem> // for std::filesystem::path
+#include <memory> // for std::shared_ptr
+#include <mutex> // for std::mutex, std::lock_guard, std::unique_lock
+#include <new> // for std::bad_alloc
+#include <system_error> // for std::system_error
+#include <thread> // for std::thread
+#include <utility> // for std::move
+#include <vector> // for std::vector
+
+namespace VisionInference::Detail
+{
+    InferenceSessionImpl::~InferenceSessionImpl() noexcept
+    {
+        static_cast<void>(Close());
+    }
+
+    Status InferenceSessionImpl::Open(
+        const std::filesystem::path& enginePath,
+        const ModelOptions& options) noexcept
+    {
+        std::lock_guard lifecycleLock(m_lifecycleMutex);
+
+        const Status closeStatus = CloseLocked();
+
+        if (closeStatus != Status::Ok)
+        {
+            return closeStatus;
+        }
+
+        if (options.maxPendingRequests == 0)
+        {
+            return Status::InvalidArgument;
+        }
+
+        const std::size_t requestCapacity =
+            options.requestCapacity == 0 ? options.maxPendingRequests : options.requestCapacity;
+
+        if (requestCapacity < options.maxPendingRequests)
+        {
+            return Status::InvalidArgument;
+        }
+
+        try
+        {
+            const Status openStatus = m_instance.Open(enginePath, options);
+
+            if (openStatus != Status::Ok)
+            {
+                return openStatus;
+            }
+
+            const std::size_t classCount = m_instance.ClassificationClassCount();
+
+            if (classCount == 0)
+            {
+                static_cast<void>(CloseLocked());
+                return Status::UnsupportedModel;
+            }
+
+            auto pool = RequestPool::Create(
+                requestCapacity,
+                classCount,
+                options.resultBufferBudgetBytes);
+
+            if (!pool)
+            {
+                static_cast<void>(CloseLocked());
+                return Status::ResourcePreparationFailed;
+            }
+
+            std::vector<std::shared_ptr<InferenceRequest>> queue(options.maxPendingRequests);
+
+            {
+                std::lock_guard queueLock(m_queueMutex);
+
+                m_pool = std::move(pool);
+                m_queue.swap(queue);
+
+                m_head = 0;
+                m_tail = 0;
+                m_queued = 0;
+                m_pending = 0;
+                m_stopping = false;
+
+                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this);
+
+                m_accepting = true;
+            }
+
+            return Status::Ok;
+        }
+        catch (const std::bad_alloc&)
+        {
+            static_cast<void>(CloseLocked());
+            return Status::OutOfMemory;
+        }
+        catch (const std::system_error&)
+        {
+            // 스레드 생성 등 시스템 자원 준비 실패.
+            static_cast<void>(CloseLocked());
+            return Status::ResourcePreparationFailed;
+        }
+        catch (...)
+        {
+            static_cast<void>(CloseLocked());
+            return Status::InternalError;
+        }
+    }
+
+    Status InferenceSessionImpl::Close() noexcept
+    {
+        std::lock_guard lifecycleLock(m_lifecycleMutex);
+
+        return CloseLocked();
+    }
+
+    Status InferenceSessionImpl::CloseLocked() noexcept
+    {
+        {
+            std::lock_guard<std::mutex> queueLock{ m_queueMutex };
+
+            m_accepting = false;
+            m_stopping = true;
+        }
+
+        // Worker 를 종료한 다음 모델과 큐를 정리해야 한다.
+        m_workAvailable.notify_all();
+
+        if (m_worker.joinable())
+        {
+            m_worker.join();
+        }
+
+        const Status status = m_instance.Close();
+
+        {
+            std::lock_guard<std::mutex> queueLock{ m_queueMutex };
+
+            std::vector<std::shared_ptr<InferenceRequest>>().swap(m_queue);
+
+            m_pool.reset();
+
+            m_head = 0;
+            m_tail = 0;
+            m_queued = 0;
+            m_pending = 0;
+
+            m_stopping = false;
+        }
+
+        return status;
+    }
+
+    RequestToken InferenceSessionImpl::InferenceAsync(
+        const cv::Mat& image,
+        const InferenceOptions& options) noexcept
+    {
+        RequestToken token;
+
+        try
+        {
+            {
+                std::lock_guard queueLock(m_queueMutex);
+
+                // 접수가 중단된 동안에는 Open·Close가 모델을 변경할 수 있다.
+                // 따라서 이 검사보다 먼저 m_instance에 접근하지 않는다.
+                if (!m_accepting)
+                {
+                    token.m_submitStatus = m_stopping ? Status::QueueStopped : Status::ModelNotOpen;
+
+                    return token;
+                }
+
+                const Status optionStatus = m_instance.ValidateOptions(options);
+
+                if (optionStatus != Status::Ok)
+                {
+                    token.m_submitStatus = optionStatus;
+                    return token;
+                }
+
+                if (!m_pool || m_queue.empty())
+                {
+                    token.m_submitStatus = Status::InternalError;
+                    return token;
+                }
+
+                if (m_pending >= m_queue.size())
+                {
+                    // 대기 중 + 실행 중 요청이 maxPendingRequests에 도달
+                    token.m_submitStatus = Status::QueueFull;
+                    return token;
+                }
+
+                auto request = m_pool->Acquire();
+
+                if (!request)
+                {
+                    // 접수 한도에는 여유가 있지만,
+                    // 완료된 요청의 토큰이나 결과를 caller가 보관하여 풀에 빈 슬롯이 없음
+                    token.m_submitStatus = Status::ResourceExhausted;
+                    return token;
+                }
+
+                const Status inputStatus = request->SetInput(image, options);
+
+                if (inputStatus != Status::Ok)
+                {
+                    token.m_submitStatus = inputStatus;
+                    return token;
+                }
+
+                // 토큰과 큐가 같은 요청을 공유
+                token.m_request = request;
+                token.m_submitStatus = Status::Ok;
+
+                m_queue[m_tail] = std::move(request);
+
+                ++m_tail;
+
+                if (m_tail == m_queue.size())
+                {
+                    m_tail = 0;
+                }
+
+                ++m_queued;
+                ++m_pending;
+            }
+
+            // worker가 큐 잠금을 얻을 수 있도록 잠금 해제 후 깨운다.
+            m_workAvailable.notify_one();
+        }
+        catch (const std::bad_alloc&)
+        {
+            token.m_submitStatus = Status::OutOfMemory;
+        }
+        catch (...)
+        {
+            token.m_submitStatus = Status::InternalError;
+        }
+
+        return token;
+    }
+
+    void InferenceSessionImpl::WorkerLoop() noexcept
+    {
+        for (;;)
+        {
+            std::shared_ptr<InferenceRequest> request;
+
+            {
+                std::unique_lock queueLock(m_queueMutex);
+          
+                // 요청이 들어오거나 종료가 시작될 때까지 기다린다.
+                m_workAvailable.wait(
+                    queueLock,
+                    [this]
+                    {
+                        return m_stopping || m_queued > 0;
+                    });
+                
+                // 종료 중이어도 이미 접수된 요청은 모두 처리
+                if (m_stopping && m_queued == 0)
+                {
+                    return;
+                }
+
+                request = std::move(m_queue[m_head]);
+
+                ++m_head;
+
+                if (m_head == m_queue.size())
+                {
+                    m_head = 0;
+                }
+
+                --m_queued;
+            }
+
+            // 추론 중에는 queueLock 을 보유하지 않는다.
+            const Status status = m_instance.Inference(
+                request->image,
+                request->options,
+                request->classification);
+
+            if (status != Status::Ok)
+            {
+                // 실패한 요청에서는 부분적으로 작성된 결과를 공개하지 않는다.
+                request->classification.clear();
+            }
+
+            // 외부 버퍼를 가리키던 헤더만 정리
+            // 원본 이미지 소유권은 caller 가 가지고 있다.
+            request->image.release();
+
+            {
+                std::lock_guard queueLock(m_queueMutex);
+
+                // 완료를 관찰한 caller가 재접수할 수 있도록 먼저 한도를 반환한다.
+                --m_pending;
+            }
+
+            {
+                std::lock_guard requestLock(request->m_mutex);
+
+                request->m_status = status;
+                request->m_ready = true;
+            }
+
+            // 완료를 알리면서 wait 중인 caller 가 결과를 가져갈 수 있도록 한다.
+            request->m_completed.notify_all();
+        }
+    }
+}

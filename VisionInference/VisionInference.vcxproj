@@ -20,6 +20,7 @@
     <ClInclude Include="InferenceRequest.h" />
     <ClInclude Include="InferenceResult.h" />
     <ClInclude Include="InferenceSession.h" />
+    <ClInclude Include="InferenceSessionImpl.h" />
     <ClInclude Include="InferenceTypes.h" />
     <ClInclude Include="RequestPool.h" />
     <ClInclude Include="RequestToken.h" />
@@ -30,6 +31,8 @@
     <ClCompile Include="InferenceInstance.cpp" />
     <ClCompile Include="InferenceRequest.cpp" />
     <ClCompile Include="InferenceResult.cpp" />
+    <ClCompile Include="InferenceSession.cpp" />
+    <ClCompile Include="InferenceSessionImpl.cpp" />
     <ClCompile Include="RequestPool.cpp" />
     <ClCompile Include="RequestToken.cpp" />
   </ItemGroup>
