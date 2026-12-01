@@ -51,6 +51,9 @@ venv/
 # Local documentation (existing policy)
 /docs/
 
+# Local source backups
+/backup/
+
 # Local test project
 /VisionInferenceTest/
 /VisionInference.local.sln

@@ -1,7 +1,0 @@
-#pragma once
-
-#ifdef VISIONINFERENCE_EXPORTS
-#define VI_API __declspec(dllexport)
-#else
-#define VI_API __declspec(dllimport)
-#endif
