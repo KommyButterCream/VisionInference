@@ -1,6 +1,8 @@
 #pragma once
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
+#include <opencv2/core/types.hpp> // for cv::Size, cv::Point
+#include <cuda_runtime_api.h> // for cudaStream_t
 
 #include "InferenceInterface.h"
 
@@ -22,6 +24,14 @@ namespace VisionInference::Detail
             const cv::Mat& image,
             std::span<TensorBuffer> inputs) const noexcept override;
 
+        [[nodiscard]] Status PreprocessGpu(
+            const unsigned char* source,
+            std::size_t sourceStrideBytes,
+            int sourceWidth,
+            int sourceHeight,
+            std::span<TensorBuffer> inputs,
+            cudaStream_t stream) const noexcept override;
+
         [[nodiscard]] Status ValidateOptions(
             const InferenceOptions& options) const noexcept override;
 
@@ -29,6 +39,14 @@ namespace VisionInference::Detail
             std::span<const TensorBuffer> outputs,
             const InferenceOptions& options,
             std::vector<ClassificationScore>& result) const noexcept override;
+
+    private:
+        // CPU, GPU가 같은 resize 크기와 crop 좌표를 사용
+        [[nodiscard]] bool CalculateResizeAndCrop(
+            int sourceWidth,
+            int sourceHeight,
+            cv::Size& resizedSize,
+            cv::Point& cropOrigin) const noexcept;
 
     private:
         int m_targetSize = 0;

@@ -61,7 +61,11 @@ namespace VisionInference::Detail
         DeviceBuffer& operator=(DeviceBuffer&&) = delete;
 
     public:
+        // 비어 있는 버퍼에 최초 할당
         [[nodiscard]] bool Allocate(std::size_t byteSize, int deviceId) noexcept;
+
+        // 필요한 용량이 이미 있으면 재사용, 부족하면 교체
+        [[nodiscard]] bool EnsureCapacity(std::size_t requiredBytes, int deviceId) noexcept;
 
         void Reset() noexcept;
 

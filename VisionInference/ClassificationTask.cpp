@@ -1,7 +1,9 @@
 #include "ClassificationTask.h"
 
-#include <opencv2/core.hpp> // for cv::Mat, cv::Rect, cv::Size, cv::Vec3b, CV_8UC3
+#include <opencv2/core.hpp> // for cv::Mat, cv::Rect, cv::Size, cv::Point, cv::Vec3b, CV_8UC3
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
+
+#include "CudaPreprocess.cuh"
 
 #include <cstddef> // for std::size_t
 #include <new> // for std::bad_alloc
@@ -31,7 +33,8 @@ namespace VisionInference::Detail
             return Status::UnsupportedModel;
         }
 
-        if (options.preprocessBackend != ProcessingBackend::Cpu ||
+        if ((options.preprocessBackend != ProcessingBackend::Cpu &&
+            options.preprocessBackend != ProcessingBackend::Cuda) ||
             options.postprocessBackend != ProcessingBackend::Cpu)
         {
             return Status::UnsupportedOption;
@@ -89,6 +92,50 @@ namespace VisionInference::Detail
         return Status::Ok;
     }
 
+    bool ClassificationTask::CalculateResizeAndCrop(
+        int sourceWidth,
+        int sourceHeight,
+        cv::Size& resizedSize,
+        cv::Point& cropOrigin) const noexcept
+    {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || m_targetSize <= 0)
+        {
+            return false;
+        }
+
+        // 짧은 변을 목표 크기에 맞추고 종횡비를 유지한다.
+        const int shortSide = (std::min)(sourceWidth, sourceHeight);
+
+        // 곱셈부터 64비트로 계산하고, 기존 정수 나눗셈 규칙을 유지한다.
+        const std::int64_t width = static_cast<std::int64_t>(sourceWidth) * m_targetSize / shortSide;
+        const std::int64_t height = static_cast<std::int64_t>(sourceHeight) * m_targetSize / shortSide;
+
+        if (width > (std::numeric_limits<int>::max)() || height > (std::numeric_limits<int>::max)())
+        {
+            return false;
+        }
+
+        const auto centerOffset = [](int difference) noexcept
+            {
+                const int half = difference / 2;
+
+                // .5인 경우 가까운 짝수 정수로 반올림한다.
+                return half + ((difference % 2 != 0 && half % 2 != 0) ? 1 : 0);
+            };
+
+        const int resizedWidth = static_cast<int>(width);
+        const int resizedHeight = static_cast<int>(height);
+
+        // 검증이 끝난 뒤 출력값을 함께 설정한다.
+        resizedSize = cv::Size(resizedWidth, resizedHeight);
+
+        cropOrigin = cv::Point(
+            centerOffset(resizedWidth - m_targetSize),
+            centerOffset(resizedHeight - m_targetSize));
+
+        return true;
+    }
+
     Status ClassificationTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs) const noexcept
     {
         if (m_targetSize <= 0 || m_inputElementCount == 0)
@@ -128,38 +175,20 @@ namespace VisionInference::Detail
 
         try
         {
-            // 짧은 변을 목표 크기에 맞추고 종횡비를 유지한다.
-            const int shortSide = (std::min)(image.cols, image.rows);
+            cv::Size resizedSize;
+            cv::Point cropOrigin;
 
-            const std::int64_t resizedWidth = static_cast<std::int64_t>(image.cols) * m_targetSize / shortSide;
-            const std::int64_t resizedHeight = static_cast<std::int64_t>(image.rows) * m_targetSize / shortSide;
-
-            if (resizedWidth > (std::numeric_limits<int>::max)() || resizedHeight > (std::numeric_limits<int>::max)())
+            if (!CalculateResizeAndCrop(image.cols, image.rows, resizedSize, cropOrigin))
             {
                 return Status::InvalidArgument;
             }
 
             cv::Mat resized;
 
-            cv::resize(
-                image,
-                resized,
-                cv::Size(static_cast<int>(resizedWidth), static_cast<int>(resizedHeight)),
-                0.0,
-                0.0,
-                cv::INTER_LINEAR);
+            cv::resize(image, resized, resizedSize, 0.0, 0.0, cv::INTER_LINEAR);
 
-            // 기존 기준과 동일하게 중앙 좌표의 .5를 짝수 쪽으로 반올림한다.
-            const auto centerOffset = [](int difference) noexcept
-                {
-                    const int half = difference / 2;
-                    return half + ((difference % 2 != 0 && half % 2 != 0) ? 1 : 0);
-                };
-
-            const int left = centerOffset(resized.cols - m_targetSize);
-            const int top = centerOffset(resized.rows - m_targetSize);
-
-            const cv::Mat cropped = resized(cv::Rect(left, top, m_targetSize, m_targetSize));
+            const cv::Mat cropped = resized(
+                cv::Rect(cropOrigin.x, cropOrigin.y, m_targetSize, m_targetSize));
 
             const std::size_t planeSize = m_inputElementCount / 3;
             auto host = input.Host();
@@ -195,6 +224,82 @@ namespace VisionInference::Detail
         {
             return Status::PreprocessFailed;
         }
+    }
+
+    Status ClassificationTask::PreprocessGpu(
+        const unsigned char* source,
+        std::size_t sourceStrideBytes,
+        int sourceWidth,
+        int sourceHeight,
+        std::span<TensorBuffer> inputs,
+        cudaStream_t stream) const noexcept
+    {
+        if (m_targetSize <= 0 || m_inputElementCount == 0)
+        {
+            return Status::ModelNotOpen;
+        }
+
+        if (source == nullptr ||
+            stream == nullptr ||
+            sourceWidth <= 0 ||
+            sourceHeight <= 0 ||
+            inputs.size() != 1)
+        {
+            return Status::InvalidArgument;
+        }
+
+        auto& input = inputs[0];
+        const auto& shape = input.Shape();
+
+        if (input.DataType() != nvinfer1::DataType::kFLOAT ||
+            shape.nbDims != 4 ||
+            shape.d[0] != 1 ||
+            shape.d[1] != 3 ||
+            shape.d[2] != m_targetSize ||
+            shape.d[3] != m_targetSize ||
+            input.ElementCount() != m_inputElementCount)
+        {
+            return Status::InvalidArgument;
+        }
+
+        if (input.DeviceData() == nullptr)
+        {
+            return Status::ResourcePreparationFailed;
+        }
+
+        cv::Size resizedSize;
+        cv::Point cropOrigin;
+
+        // CPU 경로와 같은 resize 크기와 중앙 crop 위치를 사용
+        if (!CalculateResizeAndCrop(
+            sourceWidth,
+            sourceHeight,
+            resizedSize,
+            cropOrigin))
+        {
+            return Status::InvalidArgument;
+        }
+
+        if (!CheckCuda(
+            LaunchClassificationPreprocess(
+                source,
+                sourceStrideBytes,
+                sourceWidth,
+                sourceHeight,
+                resizedSize.width,
+                resizedSize.height,
+                cropOrigin.x,
+                cropOrigin.y,
+                m_targetSize,
+                static_cast<float*>(input.DeviceData()),
+                stream),
+            "LaunchClassificationPreprocess"))
+        {
+            return Status::ExecutionFailed;
+        }
+
+        // 실행 요청 성공이며, GPU 작업 완료를 의미하지 않는다.
+        return Status::Ok;
     }
 
     Status ClassificationTask::ValidateOptions(const InferenceOptions& options) const noexcept

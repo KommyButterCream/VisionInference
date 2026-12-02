@@ -1,6 +1,7 @@
 #pragma once
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
+#include <cuda_runtime_api.h> // for cudaStream_t
 
 #include "InferenceTypes.h"
 #include "InferenceOptions.h"
@@ -9,6 +10,7 @@
 
 #include <vector> // for std::vector
 #include <span> // for std::span
+#include <cstddef> // for std::size_t
 
 
 namespace VisionInference::Detail
@@ -28,6 +30,16 @@ namespace VisionInference::Detail
 		[[nodiscard]] virtual Status Preprocess(
 			const cv::Mat& image,
 			std::span<TensorBuffer> inputs) const noexcept = 0;
+
+		// 업로드된 BGR 이미지를 읽어 입력 텐서의 device 메모리에 기록한다.
+		// GPU 작업 완료 대기는 호출자가 담당한다.
+		[[nodiscard]] virtual Status PreprocessGpu(
+			const unsigned char* source,
+			std::size_t sourceStrideBytes,
+			int sourceWidth,
+			int sourceHeight,
+			std::span<TensorBuffer> inputs,
+			cudaStream_t stream) const noexcept = 0;
 
 		// 요청 접수 전에 호출하며 Task의 상태를 변경하지 않는다.
 		[[nodiscard]] virtual Status ValidateOptions(

@@ -4,7 +4,7 @@
 #include "ClassificationTask.h"
 #include "VisionInferenceConfig.h"
 
-#include <cuda_runtime_api.h> // for cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
+#include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
 #include <NvInferRuntime.h> // for nvinfer1::ILogger, nvinfer1::IRuntime, nvinfer1::ICudaEngine, nvinfer1::IExecutionContext
 
 #include <exception> // for std::exception
@@ -64,12 +64,19 @@ namespace VisionInference::Detail
 #if VI_ENABLE_GPU_TIMING
 		// 세 구간의 시간 측정(ms)
 		CudaEvent transferStart;
+		CudaEvent sourceReady;
 		CudaEvent inputReady;
 		CudaEvent inferenceFinished;
 		CudaEvent outputReady;
 #endif
+
+		// GPU 전처리에 사용할 원본 BGR 이미지 저장소
+		DeviceBuffer sourceImage;
+
 		std::vector<TensorBuffer> inputs;
 		std::vector<TensorBuffer> outputs;
+
+		ProcessingBackend preprocessBackend = ProcessingBackend::Cpu;
 
 		std::unique_ptr<nvinfer1::IExecutionContext> context;
 	};
@@ -101,7 +108,8 @@ namespace VisionInference::Detail
 			return Status::UnsupportedModel;
 		}
 
-		if (options.preprocessBackend != ProcessingBackend::Cpu ||
+		if ((options.preprocessBackend != ProcessingBackend::Cpu &&
+			options.preprocessBackend != ProcessingBackend::Cuda) ||
 			options.postprocessBackend != ProcessingBackend::Cpu)
 		{
 			return Status::UnsupportedOption;
@@ -116,6 +124,8 @@ namespace VisionInference::Detail
 		try
 		{
 			auto resources = std::make_unique<TensorRTResources>();
+
+			resources->preprocessBackend = options.preprocessBackend;
 
 			std::unique_ptr<InferenceInterface> task = std::make_unique<ClassificationTask>();
 
@@ -260,11 +270,16 @@ namespace VisionInference::Detail
 			return Status::ExecutionFailed;
 		}
 
-		const Status preprocessStatus = m_task->Preprocess(image, resources.inputs);
+		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
 
-		if (preprocessStatus != Status::Ok)
+		if (!useGpuPreprocess)
 		{
-			return preprocessStatus;
+			const Status preprocessStatus = m_task->Preprocess(image, resources.inputs);
+
+			if (preprocessStatus != Status::Ok)
+			{
+				return preprocessStatus;
+			}
 		}
 
 		const auto failExecution = [&resources]() noexcept
@@ -282,18 +297,68 @@ namespace VisionInference::Detail
 		}
 #endif
 
-		for (auto& input : resources.inputs)
+		if (useGpuPreprocess)
 		{
-			if (!CheckCuda(
-				cudaMemcpyAsync(
-					input.DeviceData(),
-					input.Host().data(),
-					input.SizeBytes(),
-					cudaMemcpyHostToDevice,
-					resources.stream.Get()),
-				"input cudaMemcpyAsync"))
+			std::size_t sourceStrideBytes = 0;
+
+			const Status uploadStatus = UploadSourceImage(image, resources, sourceStrideBytes);
+
+			if (uploadStatus != Status::Ok)
+			{
+				if (!resources.stream.Synchronize())
+				{
+					return failExecution();
+				}
+
+				return uploadStatus;
+			}
+
+#if VI_ENABLE_GPU_TIMING
+			if (timing != nullptr &&
+				!resources.sourceReady.Record(resources.stream.Get()))
 			{
 				return failExecution();
+			}
+#endif
+
+			const Status preprocessStatus = m_task->PreprocessGpu(
+				static_cast<const unsigned char*>(resources.sourceImage.Data()),
+				sourceStrideBytes,
+				image.cols,
+				image.rows,
+				resources.inputs,
+				resources.stream.Get());
+
+			if (preprocessStatus != Status::Ok)
+			{
+				if (preprocessStatus == Status::ExecutionFailed)
+				{
+					return failExecution();
+				}
+
+				if (!resources.stream.Synchronize())
+				{
+					return failExecution();
+				}
+
+				return preprocessStatus;
+			}
+		}
+		else
+		{
+			for (auto& input : resources.inputs)
+			{
+				if (!CheckCuda(
+					cudaMemcpyAsync(
+						input.DeviceData(),
+						input.Host().data(),
+						input.SizeBytes(),
+						cudaMemcpyHostToDevice,
+						resources.stream.Get()),
+					"input cudaMemcpyAsync"))
+				{
+					return failExecution();
+				}
 			}
 		}
 
@@ -304,7 +369,7 @@ namespace VisionInference::Detail
 			return failExecution();
 		}
 #endif
-		
+
 		if (!resources.context->enqueueV3(resources.stream.Get()))
 		{
 			std::fprintf(
@@ -356,9 +421,21 @@ namespace VisionInference::Detail
 
 		if (timing != nullptr)
 		{
-			// stream 완료 후 조회하므로 추가 동기화는 필요하지 않다.
-			if (!resources.transferStart.ElapsedMilliseconds(resources.inputReady, measured.hostToDeviceMs) ||
-				!resources.inputReady.ElapsedMilliseconds(resources.inferenceFinished, measured.inferenceMs) ||
+			// CPU 경로는 H2D 직후 입력 준비가 끝난다.
+			const CudaEvent& transferEnd = useGpuPreprocess ? resources.sourceReady : resources.inputReady;
+
+			if (!resources.transferStart.ElapsedMilliseconds(transferEnd, measured.hostToDeviceMs))
+			{
+				return failExecution();
+			}
+
+			if (useGpuPreprocess &&
+				!resources.sourceReady.ElapsedMilliseconds(resources.inputReady, measured.preprocessMs))
+			{
+				return failExecution();
+			}
+
+			if (!resources.inputReady.ElapsedMilliseconds(resources.inferenceFinished, measured.inferenceMs) ||
 				!resources.inferenceFinished.ElapsedMilliseconds(resources.outputReady, measured.deviceToHostMs))
 			{
 				return failExecution();
@@ -504,6 +581,106 @@ namespace VisionInference::Detail
 		{
 			return Status::ResourcePreparationFailed;
 		}
+
+		return Status::Ok;
+	}
+
+	Status InferenceInstance::UploadSourceImage(
+		const cv::Mat& image,
+		TensorRTResources& resources,
+		std::size_t& deviceStrideBytes) noexcept
+	{
+		deviceStrideBytes = 0;
+
+		if (image.empty() ||
+			image.dims != 2 ||
+			image.type() != CV_8UC3 ||
+			image.cols <= 0 ||
+			image.rows <= 0 ||
+			image.step[1] != 3)
+		{
+			return Status::InvalidArgument;
+		}
+
+		if (resources.deviceId < 0 ||
+			resources.stream.Get() == nullptr ||
+			resources.executionFailed)
+		{
+			return Status::ExecutionFailed;
+		}
+
+		constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+
+		const auto width = static_cast<std::size_t>(image.cols);
+		const auto height = static_cast<std::size_t>(image.rows);
+
+		if (width > maxSize / 3)
+		{
+			return Status::InvalidArgument;
+		}
+
+		const std::size_t rowBytes = width * 3;
+		const std::size_t sourceStrideBytes = image.step[0];
+
+		if (sourceStrideBytes < rowBytes ||
+			rowBytes > maxSize / height ||
+			sourceStrideBytes > maxSize / height)
+		{
+			return Status::InvalidArgument;
+		}
+
+		const std::size_t requiredBytes = rowBytes * height;
+
+		if (!CheckCuda(
+			cudaSetDevice(resources.deviceId),
+			"cudaSetDevice during source upload"))
+		{
+			resources.executionFailed = true;
+			return Status::ExecutionFailed;
+		}
+
+		// 호출 시점에는 이전 요청의 GPU 작업이 완료되어 있어야 한다.
+		if (!resources.sourceImage.EnsureCapacity(
+			requiredBytes,
+			resources.deviceId))
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		cudaError_t copyStatus = cudaSuccess;
+
+		if (sourceStrideBytes == rowBytes)
+		{
+			// 원본과 대상 모두 행 사이에 패딩이 없어 전체를 한 번에 복사한다.
+			copyStatus = cudaMemcpyAsync(
+				resources.sourceImage.Data(),
+				image.data,
+				requiredBytes,
+				cudaMemcpyHostToDevice,
+				resources.stream.Get());
+		}
+		else
+		{
+			// 원본의 패딩을 제외한 유효 픽셀만 연속된 GPU 버퍼로 복사한다.
+			copyStatus = cudaMemcpy2DAsync(
+				resources.sourceImage.Data(),
+				rowBytes,
+				image.data,
+				sourceStrideBytes,
+				rowBytes,
+				height,
+				cudaMemcpyHostToDevice,
+				resources.stream.Get());
+		}
+
+		if (!CheckCuda(copyStatus, "source image upload"))
+		{
+			resources.executionFailed = true;
+			static_cast<void>(resources.stream.Synchronize());
+			return Status::ExecutionFailed;
+		}
+
+		deviceStrideBytes = rowBytes;
 
 		return Status::Ok;
 	}
@@ -654,6 +831,7 @@ namespace VisionInference::Detail
 
 #if VI_ENABLE_GPU_TIMING
 		if (!resources.transferStart.Create(resources.deviceId) ||
+			!resources.sourceReady.Create(resources.deviceId) ||
 			!resources.inputReady.Create(resources.deviceId) ||
 			!resources.inferenceFinished.Create(resources.deviceId) ||
 			!resources.outputReady.Create(resources.deviceId))

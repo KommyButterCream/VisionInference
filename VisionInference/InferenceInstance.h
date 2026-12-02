@@ -22,9 +22,10 @@ namespace VisionInference::Detail
         // 측정 OFF 또는 측정값이 유효하지 않은 경우 false다.
         bool valid = false;
 
-        float hostToDeviceMs = 0.0f; // transferStart -> inputReady
-        float inferenceMs = 0.0f; // inputReady -> inferenceFinished
-        float deviceToHostMs = 0.0f; // inferenceFinished -> outputReady
+        float hostToDeviceMs = 0.0f;
+        float preprocessMs = 0.0f;
+        float inferenceMs = 0.0f;
+        float deviceToHostMs = 0.0f;
     };
 
 	class InferenceInstance final
@@ -63,6 +64,12 @@ namespace VisionInference::Detail
             const std::filesystem::path& enginePath,
             int deviceId,
             TensorRTResources& resources);
+
+        // 원본 BGR 이미지를 GPU의 연속된 행 배치로 전송
+        [[nodiscard]] Status UploadSourceImage(
+            const cv::Mat& image,
+            TensorRTResources& resources,
+            std::size_t& deviceStrideBytes) noexcept;
 
         Status PrepareTensorInfo(TensorRTResources& resources);
 

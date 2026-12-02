@@ -5,7 +5,7 @@
 #include <cstdint> // for std::uint64_t
 #include <limits> // for std::numeric_limits
 #include <string> // for std::string
-#include <utility> // for std::move
+#include <utility> // for std::move, std::swap
 #include <vector> // for std::vector
 #include <algorithm> // for std::fill_n
 
@@ -179,6 +179,40 @@ namespace VisionInference::Detail
         m_data = data;
         m_byteSize = byteSize;
         m_deviceId = deviceId;
+
+        return true;
+    }
+
+    bool DeviceBuffer::EnsureCapacity(std::size_t requiredBytes, int deviceId) noexcept
+    {
+        if (requiredBytes == 0 || deviceId < 0)
+        {
+            return false;
+        }
+
+        if (m_data != nullptr)
+        {
+            if (m_deviceId != deviceId)
+            {
+                return false;
+            }
+
+            if (m_byteSize >= requiredBytes)
+            {
+                return true;
+            }
+        }
+
+        DeviceBuffer replacement;
+
+        if (!replacement.Allocate(requiredBytes, deviceId))
+        {
+            return false;
+        }
+
+        std::swap(m_data, replacement.m_data);
+        std::swap(m_byteSize, replacement.m_byteSize);
+        std::swap(m_deviceId, replacement.m_deviceId);
 
         return true;
     }
