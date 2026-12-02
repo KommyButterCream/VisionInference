@@ -31,10 +31,14 @@ namespace VisionInference::Detail
             return Status::UnsupportedModel;
         }
 
-        // 구현되지 않은 처리 방식을 조용히 CPU로 대체하지 않는다.
         if (options.preprocessBackend != ProcessingBackend::Cpu ||
-            options.postprocessBackend != ProcessingBackend::Cpu ||
-            options.hostMemoryMode != HostMemoryMode::Pageable)
+            options.postprocessBackend != ProcessingBackend::Cpu)
+        {
+            return Status::UnsupportedOption;
+        }
+
+        if (options.hostMemoryMode != HostMemoryMode::Pageable &&
+            options.hostMemoryMode != HostMemoryMode::Pinned)
         {
             return Status::UnsupportedOption;
         }

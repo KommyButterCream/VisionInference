@@ -1,7 +1,10 @@
 #pragma once
 
 #include <NvInferRuntime.h> // for nvinfer1::Dims, nvinfer1::DataType
-#include <cuda_runtime_api.h> // for cudaError_t, cudaStream_t
+#include <cuda_runtime_api.h> // for cudaError_t, cudaStream_t, cudaEvent_t
+
+#include "VisionInferenceConfig.h"
+#include "InferenceTypes.h"
 
 #include <cstddef> // for std::size_t
 #include <span> // for std::span
@@ -10,6 +13,38 @@
 
 namespace VisionInference::Detail
 {
+#if VI_ENABLE_GPU_TIMING
+    class CudaEvent final
+    {
+    public:
+        CudaEvent() noexcept = default;
+        ~CudaEvent() noexcept;
+
+        CudaEvent(const CudaEvent&) = delete;
+        CudaEvent& operator=(const CudaEvent&) = delete;
+
+        CudaEvent(CudaEvent&&) = delete;
+        CudaEvent& operator=(CudaEvent&&) = delete;
+
+    public:
+        [[nodiscard]] bool Create(int deviceId) noexcept;
+        void Reset() noexcept;
+
+        [[nodiscard]] bool Record(cudaStream_t stream) noexcept;
+
+        // 시작 event인 this부터 end까지의 시간을 구한다.
+        // 호출 전에 두 event가 기록된 GPU 작업의 완료를 보장해야 한다.
+        [[nodiscard]] bool ElapsedMilliseconds(const CudaEvent& end, float& milliseconds) const noexcept;
+
+    private:
+        cudaEvent_t m_event = nullptr;
+        int m_deviceId = -1;
+
+        // 기록 전 event를 측정에 사용하는 실수를 막는다.
+        bool m_recorded = false;
+    };
+#endif
+
     [[nodiscard]] bool CheckCuda(cudaError_t status, const char* operation) noexcept;
 
 
@@ -81,7 +116,7 @@ namespace VisionInference::Detail
     {
     public:
         TensorBuffer() noexcept = default;
-        ~TensorBuffer() noexcept = default;
+        ~TensorBuffer() noexcept;
 
         TensorBuffer(const TensorBuffer&) = delete;
         TensorBuffer& operator=(const TensorBuffer&) = delete;
@@ -95,7 +130,7 @@ namespace VisionInference::Detail
             const nvinfer1::Dims& shape,
             nvinfer1::DataType dataType);
 
-        [[nodiscard]] bool Allocate(int deviceId);
+        [[nodiscard]] bool Allocate(int deviceId, HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable);
 
         void Reset() noexcept;
 
@@ -126,11 +161,21 @@ namespace VisionInference::Detail
 
         [[nodiscard]] std::span<float> Host() noexcept
         {
+            if (m_pinnedHost != nullptr)
+            {
+                return { m_pinnedHost, m_elementCount };
+            }
+
             return m_host;
         }
 
         [[nodiscard]] std::span<const float> Host() const noexcept
         {
+            if (m_pinnedHost != nullptr)
+            {
+                return { m_pinnedHost, m_elementCount };
+            }
+
             return m_host;
         }
 
@@ -153,6 +198,8 @@ namespace VisionInference::Detail
         std::size_t m_byteSize = 0;
 
         std::vector<float> m_host;
+        float* m_pinnedHost = nullptr;
+
         DeviceBuffer m_device;
     };
 }

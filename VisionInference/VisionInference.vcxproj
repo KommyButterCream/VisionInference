@@ -24,6 +24,7 @@
     <ClInclude Include="InferenceTypes.h" />
     <ClInclude Include="RequestPool.h" />
     <ClInclude Include="RequestToken.h" />
+    <ClInclude Include="VisionInferenceConfig.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Buffers.cpp" />

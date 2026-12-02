@@ -7,9 +7,133 @@
 #include <string> // for std::string
 #include <utility> // for std::move
 #include <vector> // for std::vector
+#include <algorithm> // for std::fill_n
 
 namespace VisionInference::Detail
 {
+#if VI_ENABLE_GPU_TIMING
+    CudaEvent::~CudaEvent() noexcept
+    {
+        Reset();
+    }
+
+    bool CudaEvent::Create(int deviceId) noexcept
+    {
+        // 기존 event를 암묵적으로 교체하지 않는다.
+        if (m_event != nullptr || deviceId < 0)
+        {
+            return false;
+        }
+
+        if (!CheckCuda(
+            cudaSetDevice(deviceId),
+            "cudaSetDevice during event creation"))
+        {
+            return false;
+        }
+
+        cudaEvent_t event = nullptr;
+
+        if (!CheckCuda(cudaEventCreate(&event), "cudaEventCreate"))
+        {
+            return false;
+        }
+
+        m_event = event;
+        m_deviceId = deviceId;
+        m_recorded = false;
+
+        return true;
+    }
+
+    void CudaEvent::Reset() noexcept
+    {
+        if (m_event == nullptr)
+        {
+            return;
+        }
+
+        if (!CheckCuda(
+            cudaSetDevice(m_deviceId),
+            "cudaSetDevice during event reset"))
+        {
+            return;
+        }
+
+        static_cast<void>(CheckCuda(cudaEventDestroy(m_event), "cudaEventDestroy"));
+
+        m_event = nullptr;
+        m_deviceId = -1;
+        m_recorded = false;
+    }
+
+    bool CudaEvent::Record(cudaStream_t stream) noexcept
+    {
+        // 이번 기록이 실패하면 이전 기록을 유효한 값으로 사용하지 않는다.
+        m_recorded = false;
+
+        if (m_event == nullptr || stream == nullptr)
+        {
+            return false;
+        }
+
+        if (!CheckCuda(
+            cudaSetDevice(m_deviceId),
+            "cudaSetDevice during event record"))
+        {
+            return false;
+        }
+
+        if (!CheckCuda(
+            cudaEventRecord(m_event, stream),
+            "cudaEventRecord"))
+        {
+            return false;
+        }
+
+        m_recorded = true;
+
+        return true;
+    }
+
+    bool CudaEvent::ElapsedMilliseconds(const CudaEvent& end, float& milliseconds) const noexcept
+    {
+        // 실패한 경우 이전 측정값이 남지 않도록 한다.
+        milliseconds = 0.0f;
+
+        if (m_event == nullptr ||
+            end.m_event == nullptr ||
+            !m_recorded ||
+            !end.m_recorded ||
+            m_deviceId != end.m_deviceId)
+        {
+            return false;
+        }
+
+        if (!CheckCuda(
+            cudaSetDevice(m_deviceId),
+            "cudaSetDevice during event elapsed time"))
+        {
+            return false;
+        }
+
+        float elapsed = 0.0f;
+
+        // 호출 전에 해당 stream의 GPU 작업 완료를 보장해야 한다.
+        if (!CheckCuda(
+            cudaEventElapsedTime(&elapsed, m_event, end.m_event),
+            "cudaEventElapsedTime"))
+        {
+            return false;
+        }
+
+        milliseconds = elapsed;
+
+        return true;
+    }
+
+#endif
+
     bool CheckCuda(cudaError_t status, const char* operation) noexcept
     {
         if (status == cudaSuccess)
@@ -142,11 +266,17 @@ namespace VisionInference::Detail
         m_deviceId = -1;
     }
 
+    TensorBuffer::~TensorBuffer() noexcept
+    {
+        Reset();
+    }
+
     bool TensorBuffer::SetInfo(const char* name, const nvinfer1::Dims& shape, nvinfer1::DataType dataType)
     {
         if (m_elementCount != 0 ||
             m_device.Data() != nullptr ||
-            !m_host.empty())
+            !m_host.empty() ||
+            m_pinnedHost != nullptr)
         {
             return false;
         }
@@ -200,28 +330,62 @@ namespace VisionInference::Detail
         return true;
     }
 
-    bool TensorBuffer::Allocate(int deviceId)
+    bool TensorBuffer::Allocate(int deviceId, HostMemoryMode hostMemoryMode)
     {
         if (deviceId < 0 ||
             m_elementCount == 0 ||
             m_byteSize == 0 ||
             m_device.Data() != nullptr ||
-            !m_host.empty())
+            !m_host.empty() ||
+            m_pinnedHost != nullptr)
         {
             return false;
         }
 
-        // GPU 할당까지 성공하기 전에는 CPU 메모리를 멤버에 연결하지 않는다.
-        std::vector<float> host(m_elementCount, 0.0f);
-
-        if (!m_device.Allocate(m_byteSize, deviceId))
+        if (hostMemoryMode != HostMemoryMode::Pageable &&
+            hostMemoryMode != HostMemoryMode::Pinned)
         {
             return false;
         }
 
-        m_host.swap(host);
+        if (hostMemoryMode == HostMemoryMode::Pageable)
+        {
+            // GPU 할당까지 성공하기 전에는 CPU 메모리를 멤버에 연결하지 않는다.
+            std::vector<float> host(m_elementCount, 0.0f);
 
-        return true;
+            if (!m_device.Allocate(m_byteSize, deviceId))
+            {
+                return false;
+            }
+
+            m_host.swap(host);
+
+            return true;
+        }
+        else
+        {
+            if (!m_device.Allocate(m_byteSize, deviceId))
+            {
+                return false;
+            }
+
+            void* host = nullptr;
+
+            if (!CheckCuda(
+                cudaMallocHost(&host, m_byteSize),
+                "cudaMallocHost"))
+            {
+                // host 할당에 실패하면 먼저 확보한 GPU 메모리도 정리한다.
+                m_device.Reset();
+                return false;
+            }
+
+            m_pinnedHost = static_cast<float*>(host);
+
+            std::fill_n(m_pinnedHost, m_elementCount, 0.0f);
+
+            return true;
+        }
     }
 
     void TensorBuffer::Reset() noexcept
@@ -233,6 +397,19 @@ namespace VisionInference::Detail
         if (m_device.Data() != nullptr)
         {
             return;
+        }
+
+        if (m_pinnedHost != nullptr)
+        {
+            if (!CheckCuda(
+                cudaFreeHost(m_pinnedHost),
+                "cudaFreeHost"))
+            {
+                // 해제 실패 시 포인터와 텐서 정보를 보존한다.
+                return;
+            }
+
+            m_pinnedHost = nullptr;
         }
 
         std::vector<float>().swap(m_host);

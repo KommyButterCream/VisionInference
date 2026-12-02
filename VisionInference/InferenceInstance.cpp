@@ -2,6 +2,7 @@
 #include "Buffers.h"
 #include "InferenceInterface.h"
 #include "ClassificationTask.h"
+#include "VisionInferenceConfig.h"
 
 #include <cuda_runtime_api.h> // for cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
 #include <NvInferRuntime.h> // for nvinfer1::ILogger, nvinfer1::IRuntime, nvinfer1::ICudaEngine, nvinfer1::IExecutionContext
@@ -60,6 +61,13 @@ namespace VisionInference::Detail
 
 		CudaStream stream;
 
+#if VI_ENABLE_GPU_TIMING
+		// 세 구간의 시간 측정(ms)
+		CudaEvent transferStart;
+		CudaEvent inputReady;
+		CudaEvent inferenceFinished;
+		CudaEvent outputReady;
+#endif
 		std::vector<TensorBuffer> inputs;
 		std::vector<TensorBuffer> outputs;
 
@@ -94,8 +102,13 @@ namespace VisionInference::Detail
 		}
 
 		if (options.preprocessBackend != ProcessingBackend::Cpu ||
-			options.postprocessBackend != ProcessingBackend::Cpu ||
-			options.hostMemoryMode != HostMemoryMode::Pageable)
+			options.postprocessBackend != ProcessingBackend::Cpu)
+		{
+			return Status::UnsupportedOption;
+		}
+
+		if (options.hostMemoryMode != HostMemoryMode::Pageable &&
+			options.hostMemoryMode != HostMemoryMode::Pinned)
 		{
 			return Status::UnsupportedOption;
 		}
@@ -127,7 +140,7 @@ namespace VisionInference::Detail
 				return status;
 			}
 
-			status = PrepareExecution(*resources);
+			status = PrepareExecution(*resources, options.hostMemoryMode);
 
 			if (status != Status::Ok)
 			{
@@ -205,8 +218,14 @@ namespace VisionInference::Detail
 	Status InferenceInstance::Inference(
 		const cv::Mat& image,
 		const InferenceOptions& options,
-		std::vector<ClassificationScore>& result) noexcept
+		std::vector<ClassificationScore>& result,
+		GpuTiming* timing) noexcept
 	{
+		if (timing != nullptr)
+		{
+			*timing = {};
+		}
+
 		result.clear();
 
 		if (!IsOpen())
@@ -255,6 +274,14 @@ namespace VisionInference::Detail
 				return Status::ExecutionFailed;
 			};
 
+#if VI_ENABLE_GPU_TIMING
+		if (timing != nullptr &&
+			!resources.transferStart.Record(resources.stream.Get()))
+		{
+			return failExecution();
+		}
+#endif
+
 		for (auto& input : resources.inputs)
 		{
 			if (!CheckCuda(
@@ -270,6 +297,14 @@ namespace VisionInference::Detail
 			}
 		}
 
+#if VI_ENABLE_GPU_TIMING
+		if (timing != nullptr &&
+			!resources.inputReady.Record(resources.stream.Get()))
+		{
+			return failExecution();
+		}
+#endif
+		
 		if (!resources.context->enqueueV3(resources.stream.Get()))
 		{
 			std::fprintf(
@@ -278,6 +313,14 @@ namespace VisionInference::Detail
 
 			return failExecution();
 		}
+
+#if VI_ENABLE_GPU_TIMING
+		if (timing != nullptr &&
+			!resources.inferenceFinished.Record(resources.stream.Get()))
+		{
+			return failExecution();
+		}
+#endif
 
 		for (auto& output : resources.outputs)
 		{
@@ -294,13 +337,53 @@ namespace VisionInference::Detail
 			}
 		}
 
+#if VI_ENABLE_GPU_TIMING
+		if (timing != nullptr &&
+			!resources.outputReady.Record(resources.stream.Get()))
+		{
+			return failExecution();
+		}
+#endif
+
 		if (!resources.stream.Synchronize())
 		{
 			resources.executionFailed = true;
 			return Status::ExecutionFailed;
 		}
 
-		return m_task->Postprocess(resources.outputs, options, result);
+#if VI_ENABLE_GPU_TIMING
+		GpuTiming measured;
+
+		if (timing != nullptr)
+		{
+			// stream 완료 후 조회하므로 추가 동기화는 필요하지 않다.
+			if (!resources.transferStart.ElapsedMilliseconds(resources.inputReady, measured.hostToDeviceMs) ||
+				!resources.inputReady.ElapsedMilliseconds(resources.inferenceFinished, measured.inferenceMs) ||
+				!resources.inferenceFinished.ElapsedMilliseconds(resources.outputReady, measured.deviceToHostMs))
+			{
+				return failExecution();
+			}
+
+			measured.valid = true;
+		}
+#endif
+
+		const Status postprocessStatus = m_task->Postprocess(resources.outputs, options, result);
+
+		if (postprocessStatus != Status::Ok)
+		{
+			return postprocessStatus;
+		}
+
+#if VI_ENABLE_GPU_TIMING
+		// 추론과 후처리가 모두 성공했을 때만 측정값을 전달한다.
+		if (timing != nullptr)
+		{
+			*timing = measured;
+		}
+#endif
+
+		return Status::Ok;
 	}
 
 	std::size_t InferenceInstance::ClassificationClassCount() const noexcept
@@ -537,7 +620,7 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
-	Status InferenceInstance::PrepareExecution(TensorRTResources& resources)
+	Status InferenceInstance::PrepareExecution(TensorRTResources& resources, HostMemoryMode hostMemoryMode)
 	{
 		if (!resources.context ||
 			resources.deviceId < 0 ||
@@ -569,9 +652,19 @@ namespace VisionInference::Detail
 			return Status::ResourcePreparationFailed;
 		}
 
+#if VI_ENABLE_GPU_TIMING
+		if (!resources.transferStart.Create(resources.deviceId) ||
+			!resources.inputReady.Create(resources.deviceId) ||
+			!resources.inferenceFinished.Create(resources.deviceId) ||
+			!resources.outputReady.Create(resources.deviceId))
+		{
+			return Status::ResourcePreparationFailed;
+		}
+#endif
+
 		for (auto& input : resources.inputs)
 		{
-			if (!input.Allocate(resources.deviceId))
+			if (!input.Allocate(resources.deviceId, hostMemoryMode))
 			{
 				return Status::ResourcePreparationFailed;
 			}
@@ -579,7 +672,7 @@ namespace VisionInference::Detail
 
 		for (auto& output : resources.outputs)
 		{
-			if (!output.Allocate(resources.deviceId))
+			if (!output.Allocate(resources.deviceId, hostMemoryMode))
 			{
 				return Status::ResourcePreparationFailed;
 			}

@@ -16,6 +16,17 @@ namespace VisionInference::Detail
 	struct TensorRTResources;
 	class InferenceInterface;
 
+    // CUDA ElapsedTime 측정 결과
+    struct GpuTiming
+    {
+        // 측정 OFF 또는 측정값이 유효하지 않은 경우 false다.
+        bool valid = false;
+
+        float hostToDeviceMs = 0.0f; // transferStart -> inputReady
+        float inferenceMs = 0.0f; // inputReady -> inferenceFinished
+        float deviceToHostMs = 0.0f; // inferenceFinished -> outputReady
+    };
+
 	class InferenceInstance final
 	{
     public:
@@ -40,7 +51,8 @@ namespace VisionInference::Detail
         [[nodiscard]] Status Inference(
             const cv::Mat& image,
             const InferenceOptions& options,
-            std::vector<ClassificationScore>& result) noexcept;
+            std::vector<ClassificationScore>& result,
+            GpuTiming* timing = nullptr) noexcept;
 
         [[nodiscard]] std::size_t ClassificationClassCount() const noexcept;
 
@@ -54,7 +66,7 @@ namespace VisionInference::Detail
 
         Status PrepareTensorInfo(TensorRTResources& resources);
 
-        Status PrepareExecution(TensorRTResources& resources);
+        Status PrepareExecution(TensorRTResources& resources, HostMemoryMode hostMemoryMode);
 
     private:
         std::unique_ptr<TensorRTResources> m_resources;
