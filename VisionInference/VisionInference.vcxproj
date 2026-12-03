@@ -132,4 +132,21 @@
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\CUDA 13.5.targets" />
   </ImportGroup>
+  <!-- CUDA의 디자인타임 전달 단계가 일반 C++ 메타데이터를 덮어쓰지 않도록 보존한다. -->
+  <Target Name="ViSaveCppIntelliSenseMetadata"
+          Condition="'$(DesignTimeBuild)' == 'true'"
+          BeforeTargets="ForwardCudaMetadataToIntelliSense">
+    <ItemGroup>
+      <_ViOriginalCpp Include="@(ClCompile)" Exclude="@(CudaCompile)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ViRestoreCppIntelliSenseMetadata"
+          Condition="'$(DesignTimeBuild)' == 'true'"
+          AfterTargets="ForwardCudaMetadataToIntelliSense"
+          BeforeTargets="GetClCommandLines">
+    <ItemGroup>
+      <ClCompile Remove="@(_ViOriginalCpp)" />
+      <ClCompile Include="@(_ViOriginalCpp)" />
+    </ItemGroup>
+  </Target>
 </Project>

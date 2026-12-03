@@ -1,4 +1,4 @@
-#include "ClassificationTask.h"
+﻿#include "ClassificationTask.h"
 
 #include <opencv2/core.hpp> // for cv::Mat, cv::Rect, cv::Size, cv::Point, cv::Vec3b, CV_8UC3
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
@@ -16,6 +16,14 @@
 
 namespace VisionInference::Detail
 {
+    namespace
+    {
+        // NCHW 입력 축과 OpenCV BGR 채널의 고정 순서.
+        enum InputAxis { Batch = 0, Channels, Height, Width };
+        enum BgrChannel { Blue = 0, Green, Red };
+        enum ClassificationAxis { BatchIndex = 0, ClassIndex };
+    }
+
     Status ClassificationTask::Configure(
         std::span<const TensorBuffer> inputs,
         std::span<const TensorBuffer> outputs,
@@ -45,8 +53,8 @@ namespace VisionInference::Detail
             return Status::UnsupportedOption;
         }
 
-        const auto& input = inputs[0];
-        const auto& output = outputs[0];
+        const auto& input = inputs.front();
+        const auto& output = outputs.front();
 
         if (input.Name().empty() ||
             output.Name().empty() ||
@@ -64,27 +72,27 @@ namespace VisionInference::Detail
 
         // 현재 전처리는 단일 이미지의 [1, 3, S, S] 입력을 지원한다.
         if (inputShape.nbDims != 4 ||
-            inputShape.d[0] != 1 ||
-            inputShape.d[1] != 3 ||
-            inputShape.d[2] <= 0 ||
-            inputShape.d[2] != inputShape.d[3] ||
-            inputShape.d[2] > (std::numeric_limits<int>::max)())
+            inputShape.d[InputAxis::Batch] != 1 ||
+            inputShape.d[InputAxis::Channels] != 3 ||
+            inputShape.d[InputAxis::Height] <= 0 ||
+            inputShape.d[InputAxis::Height] != inputShape.d[InputAxis::Width] ||
+            inputShape.d[InputAxis::Height] > (std::numeric_limits<int>::max)())
         {
             return Status::UnsupportedModel;
         }
 
         // 현재 후처리는 이미지 하나에 대한 [1, C] 점수를 읽는다.
         if (outputShape.nbDims != 2 ||
-            outputShape.d[0] != 1 ||
-            outputShape.d[1] <= 0 ||
-            outputShape.d[1] >
+            outputShape.d[ClassificationAxis::BatchIndex] != 1 ||
+            outputShape.d[ClassificationAxis::ClassIndex] <= 0 ||
+            outputShape.d[ClassificationAxis::ClassIndex] >
             (std::numeric_limits<std::int32_t>::max)())
         {
             return Status::UnsupportedModel;
         }
 
         // 원소 수와 바이트 수의 계산은 TensorBuffer::SetInfo가 담당한다.
-        m_targetSize = static_cast<int>(inputShape.d[2]);
+        m_targetSize = static_cast<int>(inputShape.d[InputAxis::Height]);
         m_inputElementCount = input.ElementCount();
         m_classCount = output.ElementCount();
 
@@ -162,15 +170,15 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        auto& input = inputs[0];
+        auto& input = inputs.front();
         const auto& shape = input.Shape();
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[0] != 1 ||
-            shape.d[1] != 3 ||
-            shape.d[2] != m_targetSize ||
-            shape.d[3] != m_targetSize ||
+            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Channels] != 3 ||
+            shape.d[InputAxis::Height] != m_targetSize ||
+            shape.d[InputAxis::Width] != m_targetSize ||
             input.ElementCount() != m_inputElementCount ||
             input.Host().size() != m_inputElementCount)
         {
@@ -212,9 +220,9 @@ namespace VisionInference::Detail
                     const std::size_t index = static_cast<std::size_t>(y) * m_targetSize + x;
 
                     // BGR uint8 픽셀을 RGB 채널별 float 배열로 변환한다.
-                    red[index] = row[x][2] * scale;
-                    green[index] = row[x][1] * scale;
-                    blue[index] = row[x][0] * scale;
+                    red[index] = row[x][BgrChannel::Red] * scale;
+                    green[index] = row[x][BgrChannel::Green] * scale;
+                    blue[index] = row[x][BgrChannel::Blue] * scale;
                 }
             }
 
@@ -252,15 +260,15 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        auto& input = inputs[0];
+        auto& input = inputs.front();
         const auto& shape = input.Shape();
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[0] != 1 ||
-            shape.d[1] != 3 ||
-            shape.d[2] != m_targetSize ||
-            shape.d[3] != m_targetSize ||
+            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Channels] != 3 ||
+            shape.d[InputAxis::Height] != m_targetSize ||
+            shape.d[InputAxis::Width] != m_targetSize ||
             input.ElementCount() != m_inputElementCount)
         {
             return Status::InvalidArgument;
@@ -334,10 +342,16 @@ namespace VisionInference::Detail
 
     Status ClassificationTask::Postprocess(
         std::span<const TensorBuffer> outputs,
+        cv::Size sourceSize,
         const InferenceOptions& options,
         TaskResult& taskResult) const noexcept
     {
         taskResult.Clear();
+
+        if (sourceSize.width <= 0 || sourceSize.height <= 0)
+        {
+            return Status::InvalidArgument;
+        }
 
         auto& result = taskResult.classification;
 
@@ -353,13 +367,13 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        const auto& output = outputs[0];
+        const auto& output = outputs.front();
         const auto& shape = output.Shape();
 
         if (output.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 2 ||
-            shape.d[0] != 1 ||
-            shape.d[1] != static_cast<std::int64_t>(m_classCount) ||
+            shape.d[ClassificationAxis::BatchIndex] != 1 ||
+            shape.d[ClassificationAxis::ClassIndex] != static_cast<std::int64_t>(m_classCount) ||
             output.ElementCount() != m_classCount ||
             output.Host().size() != m_classCount)
         {

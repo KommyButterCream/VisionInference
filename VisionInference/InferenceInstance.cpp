@@ -2,6 +2,7 @@
 #include "Buffers.h"
 #include "InferenceInterface.h"
 #include "ClassificationTask.h"
+#include "DetectionTask.h"
 #include "VisionInferenceConfig.h"
 
 #include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
@@ -103,7 +104,8 @@ namespace VisionInference::Detail
 			return Status::InvalidArgument;
 		}
 
-		if (options.taskKind != TaskKind::Classification)
+		if (options.taskKind != TaskKind::Classification &&
+			options.taskKind != TaskKind::Detection)
 		{
 			return Status::UnsupportedModel;
 		}
@@ -127,7 +129,21 @@ namespace VisionInference::Detail
 
 			resources->preprocessBackend = options.preprocessBackend;
 
-			std::unique_ptr<InferenceInterface> task = std::make_unique<ClassificationTask>();
+			std::unique_ptr<InferenceInterface> task;
+
+			switch (options.taskKind)
+			{
+			case TaskKind::Classification:
+				task = std::make_unique<ClassificationTask>();
+				break;
+
+			case TaskKind::Detection:
+				task = std::make_unique<DetectionTask>();
+				break;
+
+			default:
+				return Status::UnsupportedModel;
+			}
 
 			Status status = PrepareEngine(enginePath, options.deviceId, *resources);
 
@@ -438,7 +454,7 @@ namespace VisionInference::Detail
 		}
 #endif
 
-		const Status postprocessStatus = m_task->Postprocess(resources.outputs, options, result);
+		const Status postprocessStatus = m_task->Postprocess(resources.outputs, image.size(), options, result);
 
 		if (postprocessStatus != Status::Ok)
 		{

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
+#include <opencv2/core/types.hpp> // for cv::Size
 #include <cuda_runtime_api.h> // for cudaStream_t
 
 #include "InferenceTypes.h"
@@ -51,6 +52,7 @@ namespace VisionInference::Detail
 		// result의 저장 공간은 호출자가 미리 확보한다.
 		[[nodiscard]] virtual Status Postprocess(
 			std::span<const TensorBuffer> outputs,
+			cv::Size sourceSize,
 			const InferenceOptions& options,
 			TaskResult& taskResult) const noexcept = 0;
 	};

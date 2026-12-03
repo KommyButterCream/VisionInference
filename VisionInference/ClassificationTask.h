@@ -38,6 +38,7 @@ namespace VisionInference::Detail
 
         [[nodiscard]] Status Postprocess(
             std::span<const TensorBuffer> outputs,
+            cv::Size sourceSize,
             const InferenceOptions& options,
             TaskResult& taskResult) const noexcept override;
 

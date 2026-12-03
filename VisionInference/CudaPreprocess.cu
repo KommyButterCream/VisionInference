@@ -9,6 +9,8 @@ namespace VisionInference::Detail
 {
     namespace
     {
+        enum BgrChannel { Blue = 0, Green, Red };
+        enum RgbPlane { RedPlane = 0, GreenPlane, BluePlane };
         // 원본 이미지 실수 좌표에서 특정 색상 채널의 값을 계산.
         // 한 픽셀의 한 채널 값을 0~1 범위로 반환.
         __device__ float SampleBilinear(
@@ -121,20 +123,20 @@ namespace VisionInference::Detail
         const std::size_t index = static_cast<std::size_t>(y) * side + static_cast<std::size_t>(x);
 
         // BGR 원본에서 채널을 선택하고 RGB의 각 평면에 저장
-        destination[index] = SampleBilinear(
+        destination[RgbPlane::RedPlane * planeSize + index] = SampleBilinear(
             source, sourceStrideBytes,
             sourceWidth, sourceHeight,
-            sourceX, sourceY, 2); // R
+            sourceX, sourceY, BgrChannel::Red);
 
-        destination[planeSize + index] = SampleBilinear(
+        destination[RgbPlane::GreenPlane * planeSize + index] = SampleBilinear(
             source, sourceStrideBytes,
             sourceWidth, sourceHeight,
-            sourceX, sourceY, 1); // G
+            sourceX, sourceY, BgrChannel::Green);
 
-        destination[2 * planeSize + index] = SampleBilinear(
+        destination[RgbPlane::BluePlane * planeSize + index] = SampleBilinear(
             source, sourceStrideBytes,
             sourceWidth, sourceHeight,
-            sourceX, sourceY, 0); // B
+            sourceX, sourceY, BgrChannel::Blue);
 
     }
 
