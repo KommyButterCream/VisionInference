@@ -37,5 +37,15 @@ namespace VisionInference
 		float threshold = 0.0f;
 	};
 
-	using InferenceOptions = std::variant<ClassificationOptions>;
+	struct DetectionOptions
+	{
+		float threshold = 0.25f;
+
+		float minWidth = 0.0f;
+		float minHeight = 0.0f;
+
+		std::size_t maxDetections = 0;
+	};
+
+	using InferenceOptions = std::variant<ClassificationOptions, DetectionOptions>;
 }

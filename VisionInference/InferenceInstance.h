@@ -8,7 +8,6 @@
 
 #include <filesystem> // for std::filesystem::path
 #include <memory> // for std::unique_ptr
-#include <vector> // for std::vector
 #include <cstddef> // for std::size_t
 
 namespace VisionInference::Detail
@@ -52,10 +51,10 @@ namespace VisionInference::Detail
         [[nodiscard]] Status Inference(
             const cv::Mat& image,
             const InferenceOptions& options,
-            std::vector<ClassificationScore>& result,
+            TaskResult& result,
             GpuTiming* timing = nullptr) noexcept;
 
-        [[nodiscard]] std::size_t ClassificationClassCount() const noexcept;
+        [[nodiscard]] std::size_t ResultCapacity() const noexcept;
 
         [[nodiscard]] Status ValidateOptions(const InferenceOptions& options) const noexcept;
 

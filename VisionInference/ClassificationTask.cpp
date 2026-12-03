@@ -13,7 +13,6 @@
 #include <algorithm> // for std::min, std::sort
 #include <cmath> // for std::isfinite
 #include <variant> // for std::get_if
-#include <vector> // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -90,6 +89,11 @@ namespace VisionInference::Detail
         m_classCount = output.ElementCount();
 
         return Status::Ok;
+    }
+
+    std::size_t ClassificationTask::ResultCapacity() const noexcept
+    {
+        return m_classCount;
     }
 
     bool ClassificationTask::CalculateResizeAndCrop(
@@ -331,9 +335,11 @@ namespace VisionInference::Detail
     Status ClassificationTask::Postprocess(
         std::span<const TensorBuffer> outputs,
         const InferenceOptions& options,
-        std::vector<ClassificationScore>& result) const noexcept
+        TaskResult& taskResult) const noexcept
     {
-        result.clear();
+        taskResult.Clear();
+
+        auto& result = taskResult.classification;
 
         const Status optionStatus = ValidateOptions(options);
 

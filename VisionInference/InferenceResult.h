@@ -7,6 +7,7 @@
 #include <cstdint> // for std::int32_t
 #include <memory> // for std::shared_ptr
 #include <span> // for std::span
+#include <vector> // for std::vector
 
 namespace VisionInference
 {
@@ -23,6 +24,32 @@ namespace VisionInference
         float score = 0.0f;
     };
 
+    struct DetectionBox
+    {
+        std::int32_t classId = -1;
+        float score = 0.0f;
+
+        float left = 0.0f;
+        float top = 0.0f;
+        float right = 0.0f;
+        float bottom = 0.0f;
+    };
+
+    namespace Detail
+    {
+        struct TaskResult
+        {
+            std::vector<ClassificationScore> classification;
+            std::vector<DetectionBox> detection;
+
+            void Clear() noexcept
+            {
+                classification.clear();
+                detection.clear();
+            }
+        };
+    }
+
     class InferenceResult final
     {
     public:
@@ -38,7 +65,9 @@ namespace VisionInference
     public:
         [[nodiscard]] VI_API Status GetStatus() const noexcept;
         [[nodiscard]] VI_API std::size_t BatchSize() const noexcept;
+       
         [[nodiscard]] VI_API std::span<const ClassificationScore> Classification(std::size_t imageIndex = 0) const noexcept;
+        [[nodiscard]] VI_API std::span<const DetectionBox> Detection(std::size_t imageIndex = 0) const noexcept;
 
     private:
         friend class RequestToken;

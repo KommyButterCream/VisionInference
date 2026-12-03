@@ -11,24 +11,41 @@ namespace VisionInference::Detail
 {
     std::shared_ptr<RequestPool> RequestPool::Create(
         std::size_t capacity,
-        std::size_t classCount,
+        TaskKind taskKind,
+        std::size_t resultCapacity,
         std::size_t resultBufferBudgetBytes) noexcept
     {
         if (capacity == 0 ||
-            classCount == 0 ||
-            classCount > static_cast<std::size_t>((std::numeric_limits<std::int32_t>::max)()))
+            resultCapacity == 0 ||
+            resultCapacity > static_cast<std::size_t>((std::numeric_limits<std::int32_t>::max)()))
         {
+            return nullptr;
+        }
+
+        std::size_t elementBytes = 0;
+
+        switch (taskKind)
+        {
+        case TaskKind::Classification:
+            elementBytes = sizeof(ClassificationScore);
+            break;
+
+        case TaskKind::Detection:
+            elementBytes = sizeof(DetectionBox);
+            break;
+
+        default:
             return nullptr;
         }
 
         constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
 
-        if (classCount > maxSize / sizeof(ClassificationScore))
+        if (resultCapacity > maxSize / elementBytes)
         {
             return nullptr;
         }
 
-        const std::size_t bytesPerRequest = classCount * sizeof(ClassificationScore);
+        const std::size_t bytesPerRequest = resultCapacity * elementBytes;
 
         if (capacity > maxSize / bytesPerRequest)
         {
@@ -45,20 +62,22 @@ namespace VisionInference::Detail
 
         try
         {
-            auto pool = std::shared_ptr<RequestPool>(new RequestPool(capacity, classCount));
+            auto pool = std::shared_ptr<RequestPool>(new RequestPool(capacity, taskKind, resultCapacity));
 
             std::size_t remainingBytes = budget;
 
             for (const auto& request : pool->m_requests)
             {
-                const std::size_t reservedCount = request.classification.capacity();
+                const std::size_t reservedCount =
+                    taskKind == TaskKind::Classification ?
+                    request.result.classification.capacity() : request.result.detection.capacity();
 
-                if (reservedCount > remainingBytes / sizeof(ClassificationScore))
+                if (reservedCount > remainingBytes / elementBytes)
                 {
                     return nullptr;
                 }
 
-                remainingBytes -= reservedCount * sizeof(ClassificationScore);
+                remainingBytes -= reservedCount * elementBytes;
             }
 
             return pool;
@@ -69,13 +88,22 @@ namespace VisionInference::Detail
         }
     }
 
-    RequestPool::RequestPool(std::size_t capacity, std::size_t classCount)
+    RequestPool::RequestPool(std::size_t capacity, TaskKind taskKind, std::size_t resultCapacity)
         : m_requests(capacity)
         , m_freeIndices(capacity)
     {
         for (std::size_t index = 0; index < capacity; ++index)
         {
-            m_requests[index].classification.reserve(classCount);
+            auto& request = m_requests[index];
+
+            if (taskKind == TaskKind::Classification)
+            {
+                request.result.classification.reserve(resultCapacity);
+            }
+            else if (taskKind == TaskKind::Detection)
+            {
+                request.result.detection.reserve(resultCapacity);
+            }
 
             m_freeIndices[index] = capacity - 1 - index;
         }

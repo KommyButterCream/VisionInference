@@ -8,7 +8,6 @@
 #include "Buffers.h"
 #include "InferenceResult.h"
 
-#include <vector> // for std::vector
 #include <span> // for std::span
 #include <cstddef> // for std::size_t
 
@@ -25,6 +24,9 @@ namespace VisionInference::Detail
 			std::span<const TensorBuffer> inputs,
 			std::span<const TensorBuffer> outputs,
 			const ModelOptions& options) noexcept = 0;
+
+		// 요청 하나의 결과 배열에 미리 확보해야 하는 항목 개수.
+		[[nodiscard]] virtual std::size_t ResultCapacity() const noexcept = 0;
 
 		// 원본 이미지를 읽고 입력 버퍼의 CPU 작업 메모리에 기록한다.
 		[[nodiscard]] virtual Status Preprocess(
@@ -50,6 +52,6 @@ namespace VisionInference::Detail
 		[[nodiscard]] virtual Status Postprocess(
 			std::span<const TensorBuffer> outputs,
 			const InferenceOptions& options,
-			std::vector<ClassificationScore>& result) const noexcept = 0;
+			TaskResult& taskResult) const noexcept = 0;
 	};
 }

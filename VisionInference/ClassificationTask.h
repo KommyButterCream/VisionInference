@@ -8,7 +8,6 @@
 
 #include <cstddef> // for std::size_t
 #include <span> // for std::span
-#include <vector> // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -19,6 +18,8 @@ namespace VisionInference::Detail
             std::span<const TensorBuffer> inputs,
             std::span<const TensorBuffer> outputs,
             const ModelOptions& options) noexcept override;
+
+        [[nodiscard]] std::size_t ResultCapacity() const noexcept override;
 
         [[nodiscard]] Status Preprocess(
             const cv::Mat& image,
@@ -38,7 +39,7 @@ namespace VisionInference::Detail
         [[nodiscard]] Status Postprocess(
             std::span<const TensorBuffer> outputs,
             const InferenceOptions& options,
-            std::vector<ClassificationScore>& result) const noexcept override;
+            TaskResult& taskResult) const noexcept override;
 
     private:
         // CPU, GPU가 같은 resize 크기와 crop 좌표를 사용

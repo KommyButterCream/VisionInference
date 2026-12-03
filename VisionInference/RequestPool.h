@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InferenceRequest.h"
+#include "InferenceTypes.h"
 
 #include <cstddef> // for std::size_t
 #include <memory> // for std::shared_ptr, std::enable_shared_from_this
@@ -23,7 +24,8 @@ namespace VisionInference::Detail
 	public:
 		[[nodiscard]] static std::shared_ptr<RequestPool> Create(
 			std::size_t capacity,
-			std::size_t classCount,
+			TaskKind taskKind,
+			std::size_t resultCapacity,
 			std::size_t resultBufferBudgetBytes = 0) noexcept;
 
 		[[nodiscard]] std::shared_ptr<InferenceRequest> Acquire();
@@ -34,7 +36,7 @@ namespace VisionInference::Detail
 		}
 
 	private:
-		RequestPool(std::size_t capacity, std::size_t classCount);
+		RequestPool(std::size_t capacity, TaskKind taskKind, std::size_t resultCapacity);
 
 		void Release(std::size_t index) noexcept;
 

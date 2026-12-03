@@ -228,7 +228,7 @@ namespace VisionInference::Detail
 	Status InferenceInstance::Inference(
 		const cv::Mat& image,
 		const InferenceOptions& options,
-		std::vector<ClassificationScore>& result,
+		TaskResult& result,
 		GpuTiming* timing) noexcept
 	{
 		if (timing != nullptr)
@@ -236,7 +236,7 @@ namespace VisionInference::Detail
 			*timing = {};
 		}
 
-		result.clear();
+		result.Clear();
 
 		if (!IsOpen())
 		{
@@ -255,13 +255,6 @@ namespace VisionInference::Detail
 		if (optionStatus != Status::Ok)
 		{
 			return optionStatus;
-		}
-
-		// 현재 결과 계약은 단일 이미지 분류이다.
-		if (resources.outputs.size() != 1 ||
-			result.capacity() < resources.outputs[0].ElementCount())
-		{
-			return Status::ResourcePreparationFailed;
 		}
 
 		if (!CheckCuda(cudaSetDevice(resources.deviceId), "cudaSetDevice during inference"))
@@ -463,24 +456,14 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
-	std::size_t InferenceInstance::ClassificationClassCount() const noexcept
+	std::size_t InferenceInstance::ResultCapacity() const noexcept
 	{
-		if (!IsOpen() || m_resources->outputs.size() != 1)
+		if (!IsOpen())
 		{
 			return 0;
 		}
 
-		const auto& output = m_resources->outputs[0];
-		const auto& shape = output.Shape();
-
-		if (shape.nbDims != 2 ||
-			shape.d[0] != 1 ||
-			shape.d[1] <= 0)
-		{
-			return 0;
-		}
-
-		return output.ElementCount();
+		return m_task->ResultCapacity();
 	}
 
 	Status InferenceInstance::ValidateOptions(const InferenceOptions& options) const noexcept

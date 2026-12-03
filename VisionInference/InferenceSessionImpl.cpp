@@ -55,9 +55,9 @@ namespace VisionInference::Detail
                 return openStatus;
             }
 
-            const std::size_t classCount = m_instance.ClassificationClassCount();
+            const std::size_t resultCapacity = m_instance.ResultCapacity();
 
-            if (classCount == 0)
+            if (resultCapacity == 0)
             {
                 static_cast<void>(CloseLocked());
                 return Status::UnsupportedModel;
@@ -65,7 +65,8 @@ namespace VisionInference::Detail
 
             auto pool = RequestPool::Create(
                 requestCapacity,
-                classCount,
+                options.taskKind,
+                resultCapacity,
                 options.resultBufferBudgetBytes);
 
             if (!pool)
@@ -287,12 +288,12 @@ namespace VisionInference::Detail
             const Status status = m_instance.Inference(
                 request->image,
                 request->options,
-                request->classification);
+                request->result);
 
             if (status != Status::Ok)
             {
                 // 실패한 요청에서는 부분적으로 작성된 결과를 공개하지 않는다.
-                request->classification.clear();
+                request->result.Clear();
             }
 
             // 외부 버퍼를 가리키던 헤더만 정리

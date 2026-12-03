@@ -110,7 +110,7 @@ namespace VisionInference::Detail
         image.release();
         options = {};
 
-        classification.clear();
+        result.Clear();
 
         m_status = Status::InvalidArgument;
         m_ready = false;

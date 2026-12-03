@@ -41,8 +41,7 @@ namespace VisionInference::Detail
 
         InferenceOptions options;
 
-        // 인퍼런스 결과는 worker 가 작성하고 완료 공개 후에는 읽기 전용으로 사용
-        std::vector<ClassificationScore> classification;
+        TaskResult result;
 
     private:
         friend class InferenceSessionImpl;

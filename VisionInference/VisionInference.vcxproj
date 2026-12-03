@@ -14,6 +14,7 @@
     <ClInclude Include="Buffers.h" />
     <ClInclude Include="ClassificationTask.h" />
     <ClInclude Include="CudaPreprocess.cuh" />
+    <ClInclude Include="DetectionTask.h" />
     <ClInclude Include="Export.h" />
     <ClInclude Include="InferenceInstance.h" />
     <ClInclude Include="InferenceInterface.h" />
@@ -30,6 +31,7 @@
   <ItemGroup>
     <ClCompile Include="Buffers.cpp" />
     <ClCompile Include="ClassificationTask.cpp" />
+    <ClCompile Include="DetectionTask.cpp" />
     <ClCompile Include="InferenceInstance.cpp" />
     <ClCompile Include="InferenceRequest.cpp" />
     <ClCompile Include="InferenceResult.cpp" />
