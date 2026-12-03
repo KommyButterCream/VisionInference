@@ -11,6 +11,7 @@ namespace VisionInference::Detail
     {
         enum BgrChannel { Blue = 0, Green, Red };
         enum RgbPlane { RedPlane = 0, GreenPlane, BluePlane };
+
         // 원본 이미지 실수 좌표에서 특정 색상 채널의 값을 계산.
         // 한 픽셀의 한 채널 값을 0~1 범위로 반환.
         __device__ float SampleBilinear(
@@ -140,6 +141,91 @@ namespace VisionInference::Detail
 
     }
 
+    // 스레드 하나가 최종 입력 텐서의 한 픽셀을 담당한다.
+    __global__ void DetectionPreprocessKernel(
+        const unsigned char* source,
+        std::size_t sourceStrideBytes,
+        int sourceWidth,
+        int sourceHeight,
+        int resizedWidth,
+        int resizedHeight,
+        int padLeft,
+        int padTop,
+        int targetWidth,
+        int targetHeight,
+        float* destination)
+    {
+        // 출력 좌표 계산
+        const int x = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        const int y = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y);
+
+        if (x >= targetWidth || y >= targetHeight)
+        {
+            return;
+        }
+
+        const std::size_t width = static_cast<std::size_t>(targetWidth);
+        const std::size_t planeSize = width * static_cast<std::size_t>(targetHeight);
+
+        // 출력 위치 인덱스 계산
+        const std::size_t index = static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x);
+
+        // 패딩을 제외한 resize 이미지 내부의 좌표
+        const int resizedX = x - padLeft;
+        const int resizedY = y - padTop;
+
+        // 기본 패딩 값(Ultralytics의 기본 letterbox) : 114
+        constexpr float paddingValue = 114.0f / 255.0f;
+
+        float red = paddingValue;
+        float green = paddingValue;
+        float blue = paddingValue;
+
+        // 이미지 영역에서만 원본 픽셀을 읽는다.
+        if (resizedX >= 0 && resizedY >= 0 &&
+            resizedX < resizedWidth && resizedY < resizedHeight)
+        {
+            const float scaleX = static_cast<float>(sourceWidth) / static_cast<float>(resizedWidth);
+            const float scaleY = static_cast<float>(sourceHeight) / static_cast<float>(resizedHeight);
+
+            // 픽셀 중심을 기준으로 원본의 실수 좌표를 계산
+            const float sourceX = (static_cast<float>(resizedX) + 0.5f) * scaleX - 0.5f;
+            const float sourceY = (static_cast<float>(resizedY) + 0.5f) * scaleY - 0.5f;
+
+            red = SampleBilinear(
+                source,
+                sourceStrideBytes,
+                sourceWidth,
+                sourceHeight,
+                sourceX,
+                sourceY,
+                BgrChannel::Red);
+
+            green = SampleBilinear(
+                source,
+                sourceStrideBytes,
+                sourceWidth,
+                sourceHeight,
+                sourceX,
+                sourceY,
+                BgrChannel::Green);
+
+            blue = SampleBilinear(
+                source,
+                sourceStrideBytes,
+                sourceWidth,
+                sourceHeight,
+                sourceX,
+                sourceY,
+                BgrChannel::Blue);
+        }
+
+        // 패딩 영역을 포함한 모든 출력 픽셀을 기록한다.
+        destination[RgbPlane::RedPlane * planeSize + index] = red;
+        destination[RgbPlane::GreenPlane * planeSize + index] = green;
+        destination[RgbPlane::BluePlane * planeSize + index] = blue;
+    }
+
     cudaError_t LaunchClassificationPreprocess(
         const unsigned char* source,
         std::size_t sourceStrideBytes,
@@ -235,6 +321,113 @@ namespace VisionInference::Detail
             destination);
 
         // 실행 요청 오류를 확인한다. GPU 작업 완료를 기다리지는 않는다.
+        return cudaGetLastError();
+    }
+
+    cudaError_t LaunchDetectionPreprocess(
+        const unsigned char* source,
+        std::size_t sourceStrideBytes,
+        int sourceWidth,
+        int sourceHeight,
+        int resizedWidth,
+        int resizedHeight,
+        int padLeft,
+        int padTop,
+        int targetWidth,
+        int targetHeight,
+        float* destination,
+        cudaStream_t stream) noexcept
+    {
+        if (source == nullptr ||
+            destination == nullptr ||
+            stream == nullptr ||
+            sourceWidth <= 0 ||
+            sourceHeight <= 0 ||
+            resizedWidth <= 0 ||
+            resizedHeight <= 0 ||
+            targetWidth <= 0 ||
+            targetHeight <= 0 ||
+            padLeft < 0 ||
+            padTop < 0)
+        {
+            return cudaErrorInvalidValue;
+        }
+
+        if (resizedWidth > targetWidth ||
+            resizedHeight > targetHeight)
+        {
+            return cudaErrorInvalidValue;
+        }
+
+        // resize 이미지가 출력 영역 안에 완전히 들어가야 한다.
+        // 덧셈 오버플로를 피하도록 뺄셈으로 검사한다.
+        if (padLeft > targetWidth - resizedWidth ||
+            padTop > targetHeight - resizedHeight)
+        {
+            return cudaErrorInvalidValue;
+        }
+
+        constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+
+        const auto sourceWidthSize = static_cast<std::size_t>(sourceWidth);
+        const auto sourceHeightSize = static_cast<std::size_t>(sourceHeight);
+
+        const auto targetWidthSize = static_cast<std::size_t>(targetWidth);
+        const auto targetHeightSize = static_cast<std::size_t>(targetHeight);
+
+        if (sourceWidthSize > maxSize / 3)
+        {
+            return cudaErrorInvalidValue;
+        }
+
+        // 원본 행 주소와 출력 평면 크기 계산을 검증한다.
+        if (sourceStrideBytes < sourceWidthSize * 3 ||
+            sourceStrideBytes > maxSize / sourceHeightSize ||
+            targetWidthSize > maxSize / targetHeightSize)
+        {
+            return cudaErrorInvalidValue;
+        }
+
+        const std::size_t planeSize = targetWidthSize * targetHeightSize;
+
+        if (planeSize > maxSize / (3 * sizeof(float)))
+        {
+            return cudaErrorInvalidValue;
+        }
+
+        constexpr unsigned int blockSide = 16;
+
+        const unsigned int gridWidth =
+            (static_cast<unsigned int>(targetWidth) - 1) /
+            blockSide + 1;
+
+        const unsigned int gridHeight =
+            (static_cast<unsigned int>(targetHeight) - 1) /
+            blockSide + 1;
+
+        // 현재 사용하는 2차원 실행 구조의 grid.y 한도.
+        if (gridHeight > 65535u)
+        {
+            return cudaErrorInvalidConfiguration;
+        }
+
+        const dim3 block(blockSide, blockSide);
+        const dim3 grid(gridWidth, gridHeight);
+
+        DetectionPreprocessKernel<<<grid, block, 0, stream>>>(
+            source,
+            sourceStrideBytes,
+            sourceWidth,
+            sourceHeight,
+            resizedWidth,
+            resizedHeight,
+            padLeft,
+            padTop,
+            targetWidth,
+            targetHeight,
+            destination);
+
+        // 등록 오류만 확인하며 GPU 완료는 기다리지 않는다.
         return cudaGetLastError();
     }
 }

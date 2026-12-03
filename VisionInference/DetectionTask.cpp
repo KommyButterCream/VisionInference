@@ -4,6 +4,8 @@
 #include <opencv2/core.hpp> // for cv::Mat, cv::Size, cv::Vec3b, CV_8UC3
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
 
+#include "CudaPreprocess.cuh"
+
 #include <algorithm> // for std::min, std::clamp, std::fill, std::sort
 #include <cmath> // for std::isfinite, std::floor
 #include <cstddef> // for std::size_t
@@ -51,7 +53,8 @@ namespace VisionInference::Detail
             return Status::UnsupportedModel;
         }
 
-        if (options.preprocessBackend != ProcessingBackend::Cpu ||
+        if ((options.preprocessBackend != ProcessingBackend::Cpu &&
+             options.preprocessBackend != ProcessingBackend::Cuda) ||
             options.postprocessBackend != ProcessingBackend::Cpu)
         {
             return Status::UnsupportedOption;
@@ -266,15 +269,88 @@ namespace VisionInference::Detail
     }
 
     Status DetectionTask::PreprocessGpu(
-        const unsigned char*,
-        std::size_t,
-        int,
-        int,
-        std::span<TensorBuffer>,
-        cudaStream_t) const noexcept
+        const unsigned char* source,
+        std::size_t sourceStrideBytes,
+        int sourceWidth,
+        int sourceHeight,
+        std::span<TensorBuffer> inputs,
+        cudaStream_t stream) const noexcept
     {
-        // 검출 GPU 전처리를 지원하기 전까지 명시적으로 거부한다.
-        return Status::UnsupportedOption;
+        if (m_targetWidth <= 0 || m_targetHeight <= 0 || m_inputElementCount == 0)
+        {
+            return Status::ModelNotOpen;
+        }
+
+        if (source == nullptr ||
+            stream == nullptr ||
+            sourceWidth <= 0 ||
+            sourceHeight <= 0 ||
+            inputs.size() != 1)
+        {
+            return Status::InvalidArgument;
+        }
+
+        const auto width = static_cast<std::size_t>(sourceWidth);
+        const auto height = static_cast<std::size_t>(sourceHeight);
+
+        constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+
+        // device 원본 이미지의 행 주소 계산이 유효한지 확인한다.
+        // 오버플로우 방지를 위해 나눗셈으로 이항
+        if (width > maxSize / 3 ||
+            sourceStrideBytes < width * 3 ||
+            sourceStrideBytes > maxSize / height)
+        {
+            return Status::InvalidArgument;
+        }
+
+        auto& input = inputs.front();
+        const auto& shape = input.Shape();
+
+        if (input.DataType() != nvinfer1::DataType::kFLOAT ||
+            shape.nbDims != 4 ||
+            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Channels] != 3 ||
+            shape.d[InputAxis::Height] != m_targetHeight ||
+            shape.d[InputAxis::Width] != m_targetWidth ||
+            input.ElementCount() != m_inputElementCount)
+        {
+            return Status::InvalidArgument;
+        }
+
+        if (input.DeviceData() == nullptr)
+        {
+            return Status::ResourcePreparationFailed;
+        }
+
+        LetterboxInfo info;
+
+        // CPU와 GPU가 같은 resize 크기와 padding 위치를 사용한다.
+        if (!CalculateLetterbox(sourceWidth, sourceHeight, info))
+        {
+            return Status::InvalidArgument;
+        }
+
+        if (!CheckCuda(
+            LaunchDetectionPreprocess(
+                source,
+                sourceStrideBytes,
+                sourceWidth,
+                sourceHeight,
+                info.resizedWidth,
+                info.resizedHeight,
+                info.padLeft,
+                info.padTop,
+                m_targetWidth,
+                m_targetHeight,
+                static_cast<float*>(input.DeviceData()),
+                stream),
+            "LaunchDetectionPreprocess"))
+        {
+            return Status::ExecutionFailed;
+        }
+
+        return Status::Ok;
     }
 
     Status DetectionTask::Postprocess(
