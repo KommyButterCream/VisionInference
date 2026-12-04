@@ -55,5 +55,17 @@ namespace VisionInference::Detail
 			cv::Size sourceSize,
 			const InferenceOptions& options,
 			TaskResult& taskResult) const noexcept = 0;
+
+		// 추론 출력을 같은 stream에서 GPU 후처리한다.
+		// 기존 출력 버퍼를 제자리에서 수정하며, 여기서는 완료를 기다리지 않는다.
+		[[nodiscard]] virtual Status PostprocessGpu(
+			std::span<TensorBuffer>,
+			cv::Size,
+			const InferenceOptions&,
+			cudaStream_t) const noexcept
+		{
+			// GPU 후처리를 구현하지 않은 Task는 명시적으로 거부
+			return Status::UnsupportedOption;
+		}
 	};
 }

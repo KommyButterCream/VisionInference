@@ -5,6 +5,7 @@
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
 
 #include "CudaPreprocess.cuh"
+#include "CudaPostprocess.cuh"
 
 #include <algorithm> // for std::min, std::clamp, std::fill, std::sort
 #include <cmath> // for std::isfinite, std::floor
@@ -23,23 +24,17 @@ namespace VisionInference::Detail
         enum InputAxis { Batch = 0, Channels, Height, Width };
         enum BgrChannel { Blue = 0, Green, Red };
         enum DetectionAxis { BatchIndex = 0, CandidateIndex, FieldIndex };
+
         // NMS-free 검출 출력의 한 행을 구성하는 열 순서.
-        enum DetectionColumn : std::size_t
-        {
-            Left = 0,
-            Top,
-            Right,
-            Bottom,
-            Score,
-            ClassId,
-            Count
-        };
+        // CPU와 CUDA가 같은 출력 열 정의를 사용한다.
+        using DetectionColumn = DetectionOutput::Column;
     }
     Status DetectionTask::Configure(
         std::span<const TensorBuffer> inputs,
         std::span<const TensorBuffer> outputs,
         const ModelOptions& options) noexcept
     {
+        m_postprocessBackend = ProcessingBackend::Cpu;
         m_targetWidth = 0;
         m_targetHeight = 0;
         m_inputElementCount = 0;
@@ -55,7 +50,8 @@ namespace VisionInference::Detail
 
         if ((options.preprocessBackend != ProcessingBackend::Cpu &&
              options.preprocessBackend != ProcessingBackend::Cuda) ||
-            options.postprocessBackend != ProcessingBackend::Cpu)
+            (options.postprocessBackend != ProcessingBackend::Cpu &&
+             options.postprocessBackend != ProcessingBackend::Cuda))
         {
             return Status::UnsupportedOption;
         }
@@ -111,6 +107,7 @@ namespace VisionInference::Detail
         m_inputElementCount = input.ElementCount();
         m_outputElementCount = output.ElementCount();
         m_candidateCount = static_cast<std::size_t>(outputShape.d[DetectionAxis::CandidateIndex]);
+        m_postprocessBackend = options.postprocessBackend;
 
         return Status::Ok;
     }
@@ -397,9 +394,14 @@ namespace VisionInference::Detail
             return Status::ResourcePreparationFailed;
         }
 
+        const bool useGpuPostprocess =
+            m_postprocessBackend == ProcessingBackend::Cuda;
+
         LetterboxInfo info;
 
-        if (!CalculateLetterbox(sourceSize.width, sourceSize.height, info))
+        // GPU 경로의 좌표는 이미 원본 이미지 기준으로 복원되어 있다.
+        if (!useGpuPostprocess &&
+            !CalculateLetterbox(sourceSize.width, sourceSize.height, info))
         {
             return Status::InvalidArgument;
         }
@@ -411,6 +413,24 @@ namespace VisionInference::Detail
         {
             const float* row = values.data() + index * DetectionColumn::Count;
 
+            if (useGpuPostprocess)
+            {
+                const float score = row[DetectionColumn::Score];
+                if (score == DetectionOutput::RejectedScore)
+                {
+                    continue;
+                }
+
+                // 잘못된 후보가 있으면 결과를 추가하기 전에 전체 요청을 실패시킨다.
+                if (!std::isfinite(score) || score < 0.0f || score > 1.0f)
+                {
+                    return Status::PostprocessFailed;
+                }
+
+                // 나머지 필드의 숫자 검증은 GPU 커널에서 완료했다.
+                continue;
+            }
+
             for (std::size_t field = 0; field < DetectionColumn::Count; ++field)
             {
                 if (!std::isfinite(row[field]))
@@ -421,6 +441,7 @@ namespace VisionInference::Detail
 
             const double classId = static_cast<double>(row[DetectionColumn::ClassId]);
             constexpr std::int32_t maxClassId = (std::numeric_limits<std::int32_t>::max)();
+
             if (row[DetectionColumn::Score] < 0.0f || row[DetectionColumn::Score] > 1.0f ||
                 classId < 0.0 || classId > static_cast<double>(maxClassId) ||
                 std::floor(classId) != classId)
@@ -436,50 +457,74 @@ namespace VisionInference::Detail
                 const float* row = values.data() + index * DetectionColumn::Count;
                 const float score = row[DetectionColumn::Score];
 
-                if (score < detection->threshold)
+                if (useGpuPostprocess)
                 {
+                    if (score == DetectionOutput::RejectedScore)
+                    {
+                        continue;
+                    }
+
+                    // GPU가 처리한 좌표를 복사하고 CPU 좌표 복원은 건너뛴다.
+                    DetectionBox box;
+
+                    box.classId = static_cast<std::int32_t>(row[DetectionColumn::ClassId]);
+                    box.score = score;
+                    box.left = row[DetectionColumn::Left];
+                    box.top = row[DetectionColumn::Top];
+                    box.right = row[DetectionColumn::Right];
+                    box.bottom = row[DetectionColumn::Bottom];
+
+                    result.push_back(box);
+
                     continue;
                 }
-
-                // 패딩을 제거하고 원본 이미지 좌표로 복원
-                const double left = std::clamp(
-                    (static_cast<double>(row[DetectionColumn::Left]) - info.padLeft) / info.scaleX,
-                    0.0,
-                    static_cast<double>(sourceSize.width));
-
-                const double top = std::clamp(
-                    (static_cast<double>(row[DetectionColumn::Top]) - info.padTop) / info.scaleY,
-                    0.0,
-                    static_cast<double>(sourceSize.height));
-
-                const double right = std::clamp(
-                    (static_cast<double>(row[DetectionColumn::Right]) - info.padLeft) / info.scaleX,
-                    0.0,
-                    static_cast<double>(sourceSize.width));
-
-                const double bottom = std::clamp(
-                    (static_cast<double>(row[DetectionColumn::Bottom]) - info.padTop) / info.scaleY,
-                    0.0,
-                    static_cast<double>(sourceSize.height));
-
-                DetectionBox box;
-                box.classId = static_cast<std::int32_t>(row[DetectionColumn::ClassId]);
-                box.score = score;
-                box.left = static_cast<float>(left);
-                box.top = static_cast<float>(top);
-                box.right = static_cast<float>(right);
-                box.bottom = static_cast<float>(bottom);
-
-                const float width = box.right - box.left;
-                const float height = box.bottom - box.top;
-
-                if (width <= 0.0f || height <= 0.0f ||
-                    width < detection->minWidth || height < detection->minHeight)
+                else
                 {
-                    continue;
-                }
+                    if (score < detection->threshold)
+                    {
+                        continue;
+                    }
 
-                result.push_back(box);
+                    // 패딩을 제거하고 원본 이미지 좌표로 복원
+                    const double left = std::clamp(
+                        (static_cast<double>(row[DetectionColumn::Left]) - info.padLeft) / info.scaleX,
+                        0.0,
+                        static_cast<double>(sourceSize.width));
+
+                    const double top = std::clamp(
+                        (static_cast<double>(row[DetectionColumn::Top]) - info.padTop) / info.scaleY,
+                        0.0,
+                        static_cast<double>(sourceSize.height));
+
+                    const double right = std::clamp(
+                        (static_cast<double>(row[DetectionColumn::Right]) - info.padLeft) / info.scaleX,
+                        0.0,
+                        static_cast<double>(sourceSize.width));
+
+                    const double bottom = std::clamp(
+                        (static_cast<double>(row[DetectionColumn::Bottom]) - info.padTop) / info.scaleY,
+                        0.0,
+                        static_cast<double>(sourceSize.height));
+
+                    DetectionBox box;
+                    box.classId = static_cast<std::int32_t>(row[DetectionColumn::ClassId]);
+                    box.score = score;
+                    box.left = static_cast<float>(left);
+                    box.top = static_cast<float>(top);
+                    box.right = static_cast<float>(right);
+                    box.bottom = static_cast<float>(bottom);
+
+                    const float width = box.right - box.left;
+                    const float height = box.bottom - box.top;
+
+                    if (width <= 0.0f || height <= 0.0f ||
+                        width < detection->minWidth || height < detection->minHeight)
+                    {
+                        continue;
+                    }
+
+                    result.push_back(box);
+                }
             }
 
             std::sort(
@@ -535,6 +580,85 @@ namespace VisionInference::Detail
             result.clear();
             return Status::PostprocessFailed;
         }
+    }
+
+    Status DetectionTask::PostprocessGpu(
+        std::span<TensorBuffer> outputs,
+        cv::Size sourceSize,
+        const InferenceOptions& options,
+        cudaStream_t stream) const noexcept
+    {
+        // 모델 설정 여부와 요청별 검출 옵션을 함께 검증한다.
+        const Status optionStatus = ValidateOptions(options);
+
+        if (optionStatus != Status::Ok)
+        {
+            return optionStatus;
+        }
+
+        if (outputs.size() != 1 ||
+            sourceSize.width <= 0 ||
+            sourceSize.height <= 0 ||
+            stream == nullptr)
+        {
+            return Status::InvalidArgument;
+        }
+
+        auto& output = outputs.front();
+        const auto& shape = output.Shape();
+
+        // Configure에서 확인한 모델 출력과 같은 텐서인지 검사한다.
+        if (output.DataType() != nvinfer1::DataType::kFLOAT ||
+            shape.nbDims != 3 ||
+            shape.d[DetectionAxis::BatchIndex] != 1 ||
+            shape.d[DetectionAxis::CandidateIndex] !=
+            static_cast<std::int64_t>(m_candidateCount) ||
+            shape.d[DetectionAxis::FieldIndex] != DetectionColumn::Count ||
+            output.ElementCount() != m_outputElementCount)
+        {
+            return Status::InvalidArgument;
+        }
+
+        if (output.DeviceData() == nullptr)
+        {
+            return Status::ResourcePreparationFailed;
+        }
+
+        LetterboxInfo info;
+
+        // 전처리와 동일한 resize 크기와 패딩으로 원본 좌표를 복원한다.
+        if (!CalculateLetterbox(
+            sourceSize.width,
+            sourceSize.height,
+            info))
+        {
+            return Status::InvalidArgument;
+        }
+
+        // ValidateOptions가 DetectionOptions 타입임을 확인했다.
+        const auto* detection = std::get_if<DetectionOptions>(&options);
+
+        if (!CheckCuda(
+            LaunchDetectionPostprocess(
+                static_cast<float*>(output.DeviceData()),
+                m_candidateCount,
+                sourceSize.width,
+                sourceSize.height,
+                info.padLeft,
+                info.padTop,
+                info.scaleX,
+                info.scaleY,
+                detection->threshold,
+                detection->minWidth,
+                detection->minHeight,
+                stream),
+            "LaunchDetectionPostprocess"))
+        {
+            return Status::ExecutionFailed;
+        }
+
+        // 커널 등록 성공이며, 결과 복사와 완료 대기는 호출자가 담당한다.
+        return Status::Ok;
     }
 
     bool DetectionTask::CalculateLetterbox(

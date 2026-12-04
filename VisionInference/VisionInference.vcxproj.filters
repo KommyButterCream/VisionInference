@@ -59,6 +59,9 @@
     <ClInclude Include="DetectionTask.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="CudaPostprocess.cuh">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Buffers.cpp">
@@ -94,6 +97,9 @@
   </ItemGroup>
   <ItemGroup>
     <CudaCompile Include="CudaPreprocess.cu">
+      <Filter>소스 파일</Filter>
+    </CudaCompile>
+    <CudaCompile Include="CudaPostprocess.cu">
       <Filter>소스 파일</Filter>
     </CudaCompile>
   </ItemGroup>

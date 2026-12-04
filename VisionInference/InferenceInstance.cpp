@@ -1,4 +1,4 @@
-#include "InferenceInstance.h"
+﻿#include "InferenceInstance.h"
 #include "Buffers.h"
 #include "InferenceInterface.h"
 #include "ClassificationTask.h"
@@ -63,11 +63,12 @@ namespace VisionInference::Detail
 		CudaStream stream;
 
 #if VI_ENABLE_GPU_TIMING
-		// 세 구간의 시간 측정(ms)
+		// GPU 실행 구간의 경계를 기록한다.
 		CudaEvent transferStart;
 		CudaEvent sourceReady;
 		CudaEvent inputReady;
 		CudaEvent inferenceFinished;
+		CudaEvent postprocessFinished;
 		CudaEvent outputReady;
 #endif
 
@@ -78,6 +79,7 @@ namespace VisionInference::Detail
 		std::vector<TensorBuffer> outputs;
 
 		ProcessingBackend preprocessBackend = ProcessingBackend::Cpu;
+		ProcessingBackend postprocessBackend = ProcessingBackend::Cpu;
 
 		std::unique_ptr<nvinfer1::IExecutionContext> context;
 	};
@@ -112,7 +114,8 @@ namespace VisionInference::Detail
 
 		if ((options.preprocessBackend != ProcessingBackend::Cpu &&
 			options.preprocessBackend != ProcessingBackend::Cuda) ||
-			options.postprocessBackend != ProcessingBackend::Cpu)
+			(options.postprocessBackend != ProcessingBackend::Cpu &&
+            options.postprocessBackend != ProcessingBackend::Cuda))
 		{
 			return Status::UnsupportedOption;
 		}
@@ -128,6 +131,7 @@ namespace VisionInference::Detail
 			auto resources = std::make_unique<TensorRTResources>();
 
 			resources->preprocessBackend = options.preprocessBackend;
+			resources->postprocessBackend = options.postprocessBackend;
 
 			std::unique_ptr<InferenceInterface> task;
 
@@ -280,6 +284,7 @@ namespace VisionInference::Detail
 		}
 
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
+		const bool useGpuPostprocess = resources.postprocessBackend == ProcessingBackend::Cuda;
 
 		if (!useGpuPreprocess)
 		{
@@ -395,6 +400,37 @@ namespace VisionInference::Detail
 			return failExecution();
 		}
 #endif
+		if (useGpuPostprocess)
+		{
+			const Status gpuPostprocessStatus = m_task->PostprocessGpu(
+				resources.outputs,
+				image.size(),
+				options,
+				resources.stream.Get());
+
+			if (gpuPostprocessStatus != Status::Ok)
+			{
+				if (gpuPostprocessStatus == Status::ExecutionFailed)
+				{
+					return failExecution();
+				}
+
+				// 추론은 이미 등록됐으므로 완료를 확인한 뒤 요청을 종료한다.
+				if (!resources.stream.Synchronize())
+				{
+					return failExecution();
+				}
+
+				return gpuPostprocessStatus;
+			}
+#if VI_ENABLE_GPU_TIMING
+            if (timing != nullptr &&
+                !resources.postprocessFinished.Record(resources.stream.Get()))
+            {
+                return failExecution();
+            }
+#endif
+		}
 
 		for (auto& output : resources.outputs)
 		{
@@ -444,11 +480,24 @@ namespace VisionInference::Detail
 				return failExecution();
 			}
 
-			if (!resources.inputReady.ElapsedMilliseconds(resources.inferenceFinished, measured.inferenceMs) ||
-				!resources.inferenceFinished.ElapsedMilliseconds(resources.outputReady, measured.deviceToHostMs))
-			{
-				return failExecution();
-			}
+            if (!resources.inputReady.ElapsedMilliseconds(resources.inferenceFinished, measured.inferenceMs))
+            {
+                return failExecution();
+            }
+
+            if (useGpuPostprocess &&
+                !resources.inferenceFinished.ElapsedMilliseconds(resources.postprocessFinished, measured.postprocessMs))
+            {
+                return failExecution();
+            }
+
+            // CPU 후처리 경로에서는 추론 직후부터 출력 복사를 측정한다.
+            const CudaEvent& downloadStart = useGpuPostprocess
+                ? resources.postprocessFinished : resources.inferenceFinished;
+            if (!downloadStart.ElapsedMilliseconds(resources.outputReady, measured.deviceToHostMs))
+            {
+                return failExecution();
+            }
 
 			measured.valid = true;
 		}
@@ -833,6 +882,7 @@ namespace VisionInference::Detail
 			!resources.sourceReady.Create(resources.deviceId) ||
 			!resources.inputReady.Create(resources.deviceId) ||
 			!resources.inferenceFinished.Create(resources.deviceId) ||
+            !resources.postprocessFinished.Create(resources.deviceId) ||
 			!resources.outputReady.Create(resources.deviceId))
 		{
 			return Status::ResourcePreparationFailed;

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
 
@@ -24,6 +24,8 @@ namespace VisionInference::Detail
         float hostToDeviceMs = 0.0f;
         float preprocessMs = 0.0f;
         float inferenceMs = 0.0f;
+        // CPU 후보 수집과 정렬을 제외한 GPU 후처리 구간.
+        float postprocessMs = 0.0f;
         float deviceToHostMs = 0.0f;
     };
 

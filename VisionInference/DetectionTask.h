@@ -39,6 +39,12 @@ namespace VisionInference::Detail
             const InferenceOptions& options,
             TaskResult& result) const noexcept override;
 
+        [[nodiscard]] Status PostprocessGpu(
+            std::span<TensorBuffer> outputs,
+            cv::Size sourceSize,
+            const InferenceOptions& options,
+            cudaStream_t stream) const noexcept override;
+
     private:
         struct LetterboxInfo
         {
@@ -59,6 +65,9 @@ namespace VisionInference::Detail
             LetterboxInfo& info) const noexcept;
 
     private:
+        // Open 시 결정된 후처리 경로에 따라 출력 해석 방법을 구분한다.
+        ProcessingBackend m_postprocessBackend = ProcessingBackend::Cpu;
+
         int m_targetWidth = 0;
         int m_targetHeight = 0;
 
