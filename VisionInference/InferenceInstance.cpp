@@ -3,6 +3,7 @@
 #include "InferenceInterface.h"
 #include "ClassificationTask.h"
 #include "DetectionTask.h"
+#include "SegmentationTask.h"
 #include "VisionInferenceConfig.h"
 
 #include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
@@ -107,7 +108,8 @@ namespace VisionInference::Detail
 		}
 
 		if (options.taskKind != TaskKind::Classification &&
-			options.taskKind != TaskKind::Detection)
+			options.taskKind != TaskKind::Detection &&
+			options.taskKind != TaskKind::Segmentation)
 		{
 			return Status::UnsupportedModel;
 		}
@@ -143,6 +145,10 @@ namespace VisionInference::Detail
 
 			case TaskKind::Detection:
 				task = std::make_unique<DetectionTask>();
+				break;
+
+			case TaskKind::Segmentation:
+				task = std::make_unique<SegmentationTask>();
 				break;
 
 			default:

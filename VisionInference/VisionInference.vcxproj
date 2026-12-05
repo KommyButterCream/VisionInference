@@ -27,6 +27,7 @@
     <ClInclude Include="InferenceTypes.h" />
     <ClInclude Include="RequestPool.h" />
     <ClInclude Include="RequestToken.h" />
+    <ClInclude Include="SegmentationTask.h" />
     <ClInclude Include="VisionInferenceConfig.h" />
   </ItemGroup>
   <ItemGroup>
@@ -40,6 +41,7 @@
     <ClCompile Include="InferenceSessionImpl.cpp" />
     <ClCompile Include="RequestPool.cpp" />
     <ClCompile Include="RequestToken.cpp" />
+    <ClCompile Include="SegmentationTask.cpp" />
   </ItemGroup>
   <ItemGroup>
     <CudaCompile Include="CudaPostprocess.cu" />

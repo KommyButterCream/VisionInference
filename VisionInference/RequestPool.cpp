@@ -1,7 +1,7 @@
 #include "RequestPool.h"
 
 #include <cstddef> // for std::size_t
-#include <cstdint> // for std::int32_t
+#include <cstdint> // for std::int32_t, std::uint8_t
 #include <limits> // for std::numeric_limits
 #include <memory> // for std::shared_ptr
 #include <mutex> // for std::lock_guard, std::mutex
@@ -15,8 +15,13 @@ namespace VisionInference::Detail
         std::size_t resultCapacity,
         std::size_t resultBufferBudgetBytes) noexcept
     {
-        if (capacity == 0 ||
-            resultCapacity == 0 ||
+        if (capacity == 0 || resultCapacity == 0)
+        {
+            return nullptr;
+        }
+
+        // CLS/OBJ의 결과 인덱스 제한이며 SEG 픽셀 수에는 적용하지 않는다.
+        if ((taskKind == TaskKind::Classification || taskKind == TaskKind::Detection) &&
             resultCapacity > static_cast<std::size_t>((std::numeric_limits<std::int32_t>::max)()))
         {
             return nullptr;
@@ -32,6 +37,10 @@ namespace VisionInference::Detail
 
         case TaskKind::Detection:
             elementBytes = sizeof(DetectionBox);
+            break;
+
+        case TaskKind::Segmentation:
+            elementBytes = sizeof(std::uint8_t);
             break;
 
         default:
@@ -68,9 +77,25 @@ namespace VisionInference::Detail
 
             for (const auto& request : pool->m_requests)
             {
-                const std::size_t reservedCount =
-                    taskKind == TaskKind::Classification ?
-                    request.result.classification.capacity() : request.result.detection.capacity();
+                std::size_t reservedCount = 0;
+
+                switch (taskKind)
+                {
+                case TaskKind::Classification:
+                    reservedCount = request.result.classification.capacity();
+                    break;
+
+                case TaskKind::Detection:
+                    reservedCount = request.result.detection.capacity();
+                    break;
+
+                case TaskKind::Segmentation:
+                    reservedCount = request.result.segmentation.capacity();
+                    break;
+
+                default:
+                    return nullptr;
+                }
 
                 if (reservedCount > remainingBytes / elementBytes)
                 {
@@ -103,6 +128,11 @@ namespace VisionInference::Detail
             else if (taskKind == TaskKind::Detection)
             {
                 request.result.detection.reserve(resultCapacity);
+            }
+            else if (taskKind == TaskKind::Segmentation)
+            {
+                request.result.segmentation.reserve(resultCapacity);
+                request.segmentationPixelLimit = resultCapacity;
             }
 
             m_freeIndices[index] = capacity - 1 - index;

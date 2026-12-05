@@ -5,6 +5,8 @@
 #include <span> // for std::span
 #include <utility> // for std::exchange, std::move
 #include <variant> // for std::holds_alternative
+#include <cstdint> // for std::uint8_t
+#include <limits> // for std::numeric_limits
 
 namespace VisionInference
 {
@@ -75,5 +77,50 @@ namespace VisionInference
 		}
 
 		return std::span<const DetectionBox>{ m_request->result.detection };
+	}
+
+	SegmentationMap InferenceResult::Segmentation(std::size_t imageIndex) const noexcept
+	{
+		if (m_status != Status::Ok || !m_request || imageIndex != 0)
+		{
+			return {};
+		}
+
+		if (!std::holds_alternative<SegmentationOptions>(m_request->options))
+		{
+			return {};
+		}
+
+		const auto& result = m_request->result;
+
+		if (result.segmentationWidth <= 0 || result.segmentationHeight <= 0)
+		{
+			return {};
+		}
+
+		const auto width = static_cast<std::size_t>(result.segmentationWidth);
+		const auto height = static_cast<std::size_t>(result.segmentationHeight);
+
+		constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+
+		if (width > maxSize / height)
+		{
+			return {};
+		}
+
+		const std::size_t pixelCount = width * height;
+
+		if (result.segmentation.size() != pixelCount)
+		{
+			return {};
+		}
+
+		SegmentationMap map;
+		map.width = result.segmentationWidth;
+		map.height = result.segmentationHeight;
+		map.strideBytes = width;
+		map.pixels = std::span<const std::uint8_t>{ result.segmentation };
+
+		return map;
 	}
 }

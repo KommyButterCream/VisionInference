@@ -38,6 +38,17 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
+        if (options.taskKind == TaskKind::Segmentation)
+        {
+            // 0은 배경이므로 8비트 클래스 맵은 최대 255클래스를 표현한다.
+            if (options.segmentationClassCount <= 0 ||
+                options.segmentationClassCount > 255 ||
+                options.segmentationMaxPixels == 0)
+            {
+                return Status::InvalidArgument;
+            }
+        }
+
         const std::size_t requestCapacity =
             options.requestCapacity == 0 ? options.maxPendingRequests : options.requestCapacity;
 
@@ -55,7 +66,11 @@ namespace VisionInference::Detail
                 return openStatus;
             }
 
-            const std::size_t resultCapacity = m_instance.ResultCapacity();
+            // SEG는 모델 후보 수가 아니라 반환 클래스 맵의 최대 픽셀 수를 확보한다.
+            const std::size_t resultCapacity =
+                options.taskKind == TaskKind::Segmentation
+                ? options.segmentationMaxPixels
+                : m_instance.ResultCapacity();
 
             if (resultCapacity == 0)
             {

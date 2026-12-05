@@ -15,6 +15,14 @@ namespace VisionInference
 
 		TaskKind taskKind = TaskKind::Classification;
 
+		// SEG 클래스 맵에 사용할 클래스 수. SEG에서는 1~255를 지정한다.
+		// CLS/OBJ에서는 사용하지 않는다.
+		std::int32_t segmentationClassCount = 0;
+
+		// SEG 요청 하나가 반환할 클래스 맵의 최대 픽셀 수.
+		// SEG에서는 반드시 지정하며, 모델 입력 크기와는 별개다.
+		std::size_t segmentationMaxPixels = 0;
+
 		ProcessingBackend preprocessBackend = ProcessingBackend::Cpu;
 		ProcessingBackend postprocessBackend = ProcessingBackend::Cpu;
 
@@ -47,5 +55,12 @@ namespace VisionInference
 		std::size_t maxDetections = 0;
 	};
 
-	using InferenceOptions = std::variant<ClassificationOptions, DetectionOptions>;
+	struct SegmentationOptions
+	{
+		float scoreThreshold = 0.25f;
+		float maskThreshold = 0.5f;
+		std::size_t maxInstances = 0;
+	};
+
+	using InferenceOptions = std::variant<ClassificationOptions, DetectionOptions, SegmentationOptions>;
 }

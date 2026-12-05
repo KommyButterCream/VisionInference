@@ -8,6 +8,7 @@
 #include <mutex> // for std::unique_lock, std::mutex
 #include <new> // for std::bad_alloc
 #include <utility> // for std::move
+#include <variant> // for std::holds_alternative
 
 namespace VisionInference::Detail
 {
@@ -42,6 +43,23 @@ namespace VisionInference::Detail
             rowStride > maxSize / height)
         {
             return Status::InvalidArgument;
+        }
+
+        if (std::holds_alternative<SegmentationOptions>(requestOptions))
+        {
+            if (width > maxSize / height)
+            {
+                return Status::InvalidArgument;
+            }
+
+            const std::size_t pixelCount = width * height;
+
+            // 이 슬롯에 준비된 클래스 맵 저장 한도를 넘는 요청은 거부한다.
+            if (segmentationPixelLimit == 0 ||
+                pixelCount > segmentationPixelLimit)
+            {
+                return Status::ResourceExhausted;
+            }
         }
 
         try

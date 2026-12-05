@@ -21,9 +21,18 @@ namespace VisionInference::Detail
     namespace
     {
         // NCHW 입력 축과 OpenCV BGR 채널의 고정 순서.
-        enum InputAxis { Batch = 0, Channels, Height, Width };
-        enum BgrChannel { Blue = 0, Green, Red };
-        enum DetectionAxis { BatchIndex = 0, CandidateIndex, FieldIndex };
+        namespace InputAxis
+        {
+            enum Index { Batch = 0, Channels, Height, Width };
+        }
+        namespace BgrChannel
+        {
+            enum Index { Blue = 0, Green, Red };
+        }
+        namespace DetectionAxis
+        {
+            enum Index { BatchIndex = 0, CandidateIndex, FieldIndex };
+        }
 
         // NMS-free 검출 출력의 한 행을 구성하는 열 순서.
         // CPU와 CUDA가 같은 출력 열 정의를 사용한다.

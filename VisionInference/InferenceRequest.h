@@ -10,6 +10,7 @@
 #include <condition_variable> // for std::condition_variable
 #include <mutex> // for std::mutex
 #include <vector> // for std::vector
+#include <cstddef> // for std::size_t
 
 namespace VisionInference::Detail
 {
@@ -42,6 +43,9 @@ namespace VisionInference::Detail
         InferenceOptions options;
 
         TaskResult result;
+
+        // 풀이 생성될 때 설정하며 슬롯 재사용 시에도 유지한다.
+        std::size_t segmentationPixelLimit = 0;
 
     private:
         friend class InferenceSessionImpl;

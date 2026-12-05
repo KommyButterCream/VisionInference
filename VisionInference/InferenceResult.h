@@ -1,10 +1,10 @@
-#pragma once
+﻿#pragma once
 
 #include "Export.h"
 #include "InferenceTypes.h"
 
 #include <cstddef> // for std::size_t
-#include <cstdint> // for std::int32_t
+#include <cstdint> // for std::int32_t, std::uint8_t
 #include <memory> // for std::shared_ptr
 #include <span> // for std::span
 #include <vector> // for std::vector
@@ -35,17 +35,39 @@ namespace VisionInference
         float bottom = 0.0f;
     };
 
+    struct SegmentationMap
+    {
+        std::int32_t width = 0;
+        std::int32_t height = 0;
+
+        std::size_t strideBytes = 0;
+
+        std::span<const std::uint8_t> pixels;
+    };
+
     namespace Detail
     {
         struct TaskResult
         {
+            // Classification
             std::vector<ClassificationScore> classification;
+
+            // ObjectDetection
             std::vector<DetectionBox> detection;
+
+            // Segmentation
+            std::vector<std::uint8_t> segmentation;
+            std::int32_t segmentationWidth = 0;
+            std::int32_t segmentationHeight = 0;
 
             void Clear() noexcept
             {
                 classification.clear();
                 detection.clear();
+
+                segmentation.clear();
+                segmentationWidth = 0;
+                segmentationHeight = 0;
             }
         };
     }
@@ -65,9 +87,10 @@ namespace VisionInference
     public:
         [[nodiscard]] VI_API Status GetStatus() const noexcept;
         [[nodiscard]] VI_API std::size_t BatchSize() const noexcept;
-       
+
         [[nodiscard]] VI_API std::span<const ClassificationScore> Classification(std::size_t imageIndex = 0) const noexcept;
         [[nodiscard]] VI_API std::span<const DetectionBox> Detection(std::size_t imageIndex = 0) const noexcept;
+        [[nodiscard]] VI_API SegmentationMap Segmentation(std::size_t imageIndex = 0) const noexcept;
 
     private:
         friend class RequestToken;
