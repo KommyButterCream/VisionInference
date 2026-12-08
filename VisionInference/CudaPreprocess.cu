@@ -80,7 +80,7 @@ namespace VisionInference::Detail
 
     }
 
-    // 스레드 하나가 출력 픽셀 하나의 RGB 값을 계산한다.
+    // BGR 이미지를 리사이즈·중앙 crop하고 정규화된 RGB 평면 텐서로 변환한다.
     __global__ void ClassificationPreprocessKernel(
         const unsigned char* source,
         std::size_t sourceStrideBytes,
@@ -141,7 +141,7 @@ namespace VisionInference::Detail
 
     }
 
-    // 스레드 하나가 최종 입력 텐서의 한 픽셀을 담당한다.
+    // OBJ·SEG 입력에 사용할 BGR 이미지를 letterbox하고 정규화된 RGB 평면 텐서로 변환한다.
     __global__ void DetectionPreprocessKernel(
         const unsigned char* source,
         std::size_t sourceStrideBytes,

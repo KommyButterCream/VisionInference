@@ -3,13 +3,14 @@
 #include "InferenceInterface.h"
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
-#include <opencv2/core/types.hpp> // for cv::Size
+#include <opencv2/core/types.hpp> // for cv::Size, cv::Rect
 #include <cuda_runtime_api.h> // for cudaStream_t
 
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::int32_t
 #include <span> // for std::span
 #include <vector> // for std::vector
+#include <memory> // for std::unique_ptr
 
 namespace VisionInference::Detail
 {
@@ -46,6 +47,19 @@ namespace VisionInference::Detail
             const InferenceOptions& options,
             TaskResult& result) const noexcept override;
 
+        // 같은 stream에 GPU 후처리를 등록하며 완료 대기는 호출자가 담당한다.
+        [[nodiscard]] Status PostprocessGpu(
+            std::span<TensorBuffer> outputs,
+            cv::Size sourceSize,
+            const InferenceOptions& options,
+            cudaStream_t stream) const noexcept override;
+
+        [[nodiscard]] Status Download(
+            std::span<TensorBuffer> outputs,
+            cv::Size sourceSize,
+            TaskResult& result,
+            cudaStream_t stream) const noexcept override;
+
     private:
         struct LetterboxInfo
         {
@@ -57,6 +71,23 @@ namespace VisionInference::Detail
 
             double scaleX = 0.0;
             double scaleY = 0.0;
+        };
+
+        struct GpuResources
+        {
+            DeviceBuffer candidates;        // 점수순으로 정렬된 후보의 행 번호(후보 수 × 정수 크기)
+            DeviceBuffer candidateCount;    // 선택된 후보 수(정수 하나)
+            DeviceBuffer error;             // 출력 데이터 오류 여부(정수 하나)
+
+            // 객체 하나를 처리하는 작업 공간이며, 다음 객체에서 재사용
+            DeviceBuffer mask;              // 객체 하나의 prototype 해상도 logit(maskWidth x maskHeight x float)
+            DeviceBuffer expandedMask;      // 패딩 경계 정렬을 위한 확대 마스크(모델 입력 너비 × 높이 × float)
+
+            // 최종 클래스 맵은 원본 이미지의 픽셀 수만큼 사용
+            DeviceBuffer classMap;
+
+            // D2H 목적지다. stream 완료 전에는 읽거나 초기화하지 않는다.
+            std::int32_t hostError = 0;
         };
 
         [[nodiscard]] bool CalculateLetterbox(
@@ -83,6 +114,15 @@ namespace VisionInference::Detail
             cv::Size sourceSize,
             cv::Mat& restored) const noexcept;
 
+        // CPU와 GPU가 같은 확대 크기와 패딩 제거 영역을 사용한다.
+        [[nodiscard]] Status CalculateMaskRegion(
+            cv::Size sourceSize,
+            cv::Size& workingSize,
+            cv::Rect& contentRect) const noexcept;
+
+        // Configure에서 모델 정보를 확정한 뒤 GPU 모드일 때 준비한다.
+        [[nodiscard]] Status PrepareGpuResources(int deviceId) noexcept;
+
     private:
         int m_targetWidth = 0;
         int m_targetHeight = 0;
@@ -99,5 +139,8 @@ namespace VisionInference::Detail
         // 클래스 수는 모델 설정에서, 나머지 텐서 크기는 엔진에서 얻는다.
         std::int32_t m_classCount = 0;
         std::size_t m_maxPixels = 0;
+
+        // CPU 후처리 모드에서는 생성하지 않는다.
+        std::unique_ptr<GpuResources> m_gpu;
     };
 }

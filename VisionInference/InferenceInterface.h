@@ -1,8 +1,8 @@
-#pragma once
+﻿#pragma once
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
 #include <opencv2/core/types.hpp> // for cv::Size
-#include <cuda_runtime_api.h> // for cudaStream_t
+#include <cuda_runtime_api.h> // for cudaStream_t, cudaMemcpyAsync, cudaMemcpyDeviceToHost
 
 #include "InferenceTypes.h"
 #include "InferenceOptions.h"
@@ -57,7 +57,7 @@ namespace VisionInference::Detail
 			TaskResult& taskResult) const noexcept = 0;
 
 		// 추론 출력을 같은 stream에서 GPU 후처리한다.
-		// 기존 출력 버퍼를 제자리에서 수정하며, 여기서는 완료를 기다리지 않는다.
+		// 결과는 Task 작업 버퍼 또는 기존 출력 버퍼에 기록하며 완료는 기다리지 않는다.
 		[[nodiscard]] virtual Status PostprocessGpu(
 			std::span<TensorBuffer>,
 			cv::Size,
@@ -66,6 +66,32 @@ namespace VisionInference::Detail
 		{
 			// GPU 후처리를 구현하지 않은 Task는 명시적으로 거부
 			return Status::UnsupportedOption;
+		}
+
+		// 다운로드만 등록한다. 목적지 메모리는 stream 완료까지 유지해야 한다.
+		[[nodiscard]] virtual Status Download(
+			std::span<TensorBuffer> outputs,
+			cv::Size,
+			TaskResult&,
+			cudaStream_t stream) const noexcept
+		{
+			// 기본 경로는 기존처럼 엔진 출력을 host 버퍼로 복사한다.
+			for (auto& output : outputs)
+			{
+				if (!CheckCuda(
+					cudaMemcpyAsync(
+						output.Host().data(),
+						output.DeviceData(),
+						output.SizeBytes(),
+						cudaMemcpyDeviceToHost,
+						stream),
+					"output cudaMemcpyAsync"))
+				{
+					return Status::ExecutionFailed;
+				}
+			}
+
+			return Status::Ok;
 		}
 	};
 }

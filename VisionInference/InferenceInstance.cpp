@@ -6,7 +6,7 @@
 #include "SegmentationTask.h"
 #include "VisionInferenceConfig.h"
 
-#include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost
+#include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice
 #include <NvInferRuntime.h> // for nvinfer1::ILogger, nvinfer1::IRuntime, nvinfer1::ICudaEngine, nvinfer1::IExecutionContext
 
 #include <exception> // for std::exception
@@ -438,20 +438,21 @@ namespace VisionInference::Detail
 #endif
 		}
 
-		for (auto& output : resources.outputs)
-		{
-			if (!CheckCuda(
-				cudaMemcpyAsync(
-					output.Host().data(),
-					output.DeviceData(),
-					output.SizeBytes(),
-					cudaMemcpyDeviceToHost,
-					resources.stream.Get()),
-				"output cudaMemcpyAsync"))
-			{
-				return failExecution();
-			}
-		}
+        const Status downloadStatus = m_task->Download(
+            resources.outputs, image.size(), result, resources.stream.Get());
+        if (downloadStatus != Status::Ok)
+        {
+            if (downloadStatus == Status::ExecutionFailed)
+            {
+                return failExecution();
+            }
+            // 등록된 작업이 결과 버퍼를 더 이상 사용하지 않을 때 반환한다.
+            if (!resources.stream.Synchronize())
+            {
+                return failExecution();
+            }
+            return downloadStatus;
+        }
 
 #if VI_ENABLE_GPU_TIMING
 		if (timing != nullptr &&
