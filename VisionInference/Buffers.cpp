@@ -255,7 +255,9 @@ namespace VisionInference::Detail
 
         cudaStream_t stream = nullptr;
 
-        if (!CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate"))
+        if (!CheckCuda(
+            cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking),
+            "cudaStreamCreateWithFlags"))
         {
             return false;
         }

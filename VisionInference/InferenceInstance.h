@@ -76,6 +76,12 @@ namespace VisionInference::Detail
 
         Status PrepareExecution(TensorRTResources& resources, HostMemoryMode hostMemoryMode);
 
+        // Graph 캡처 전에 입력을 초기화하고 TensorRT 실행 준비를 완료한다.
+        [[nodiscard]] Status WarmupExecution(TensorRTResources& resources) noexcept;
+
+        // 워밍업 후 TensorRT 추론을 캡처하고 실행 Graph를 준비한다.
+        [[nodiscard]] Status PrepareCudaGraph(TensorRTResources& resources) noexcept;
+
     private:
         std::unique_ptr<TensorRTResources> m_resources;
 

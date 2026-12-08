@@ -1,4 +1,4 @@
-﻿#include "InferenceInstance.h"
+#include "InferenceInstance.h"
 #include "Buffers.h"
 #include "InferenceInterface.h"
 #include "ClassificationTask.h"
@@ -6,7 +6,7 @@
 #include "SegmentationTask.h"
 #include "VisionInferenceConfig.h"
 
-#include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice
+#include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice, cudaMemsetAsync, cudaGraph_t, cudaGraphExec_t, cudaGraphExecDestroy, cudaStreamBeginCapture, cudaStreamCaptureModeThreadLocal, cudaStreamEndCapture, cudaGraphInstantiate, cudaGraphDestroy, cudaGraphUpload, cudaGraphLaunch
 #include <NvInferRuntime.h> // for nvinfer1::ILogger, nvinfer1::IRuntime, nvinfer1::ICudaEngine, nvinfer1::IExecutionContext
 
 #include <exception> // for std::exception
@@ -82,7 +82,42 @@ namespace VisionInference::Detail
 		ProcessingBackend preprocessBackend = ProcessingBackend::Cpu;
 		ProcessingBackend postprocessBackend = ProcessingBackend::Cpu;
 
+		bool useCudaGraph = false;
+
 		std::unique_ptr<nvinfer1::IExecutionContext> context;
+
+		cudaGraphExec_t inferenceGraph = nullptr;
+
+		~TensorRTResources() noexcept
+		{
+			// context와 입출력 버퍼가 소멸하기 전에 Graph를 해제한다.
+			static_cast<void>(ResetGraph());
+		}
+
+		[[nodiscard]] bool ResetGraph() noexcept
+		{
+			if (inferenceGraph == nullptr)
+			{
+				return true;
+			}
+
+			if (!CheckCuda(
+				cudaSetDevice(deviceId),
+				"cudaSetDevice during graph reset"))
+			{
+				return false;
+			}
+
+			if (!CheckCuda(
+				cudaGraphExecDestroy(inferenceGraph),
+				"cudaGraphExecDestroy"))
+			{
+				return false;
+			}
+
+			inferenceGraph = nullptr;
+			return true;
+		}
 	};
 
 
@@ -134,6 +169,7 @@ namespace VisionInference::Detail
 
 			resources->preprocessBackend = options.preprocessBackend;
 			resources->postprocessBackend = options.postprocessBackend;
+			resources->useCudaGraph = options.useCudaGraph;
 
 			std::unique_ptr<InferenceInterface> task;
 
@@ -181,6 +217,16 @@ namespace VisionInference::Detail
 			if (status != Status::Ok)
 			{
 				return status;
+			}
+
+			if (resources->useCudaGraph)
+			{
+				status = PrepareCudaGraph(*resources);
+
+				if (status != Status::Ok)
+				{
+					return status;
+				}
 			}
 
 			m_resources = std::move(resources);
@@ -234,6 +280,12 @@ namespace VisionInference::Detail
 
 			// Task 와 버퍼를 정리하기 전에 GPU 완료를 확인
 			if (!m_resources->stream.Synchronize())
+			{
+				status = Status::ExecutionFailed;
+			}
+
+			// GPU 완료를 기다린 뒤 실행 Graph를 해제한다.
+			if (!m_resources->ResetGraph())
 			{
 				status = Status::ExecutionFailed;
 			}
@@ -390,13 +442,39 @@ namespace VisionInference::Detail
 		}
 #endif
 
-		if (!resources.context->enqueueV3(resources.stream.Get()))
+		if (resources.useCudaGraph)
 		{
-			std::fprintf(
-				stderr,
-				"[VisionInference] TensorRT enqueueV3 failed.\n");
+			// Graph 사용을 요청했다면 Open에서 실행 Graph가 준비되어 있어야 한다.
+			if (resources.inferenceGraph == nullptr)
+			{
+				std::fprintf(
+					stderr,
+					"[VisionInference] CUDA Graph is not prepared.\n");
 
-			return failExecution();
+				return failExecution();
+			}
+
+			// 현재 입력 텐서의 데이터로 캡처된 추론 작업을 실행한다.
+			if (!CheckCuda(
+				cudaGraphLaunch(
+					resources.inferenceGraph,
+					resources.stream.Get()),
+				"cudaGraphLaunch"))
+			{
+				return failExecution();
+			}
+		}
+		else
+		{
+			// Graph를 사용하지 않으면 기존 TensorRT 실행 경로를 사용한다.
+			if (!resources.context->enqueueV3(resources.stream.Get()))
+			{
+				std::fprintf(
+					stderr,
+					"[VisionInference] TensorRT enqueueV3 failed.\n");
+
+				return failExecution();
+			}
 		}
 
 #if VI_ENABLE_GPU_TIMING
@@ -940,6 +1018,164 @@ namespace VisionInference::Detail
 
 				return Status::ResourcePreparationFailed;
 			}
+		}
+
+		return Status::Ok;
+	}
+
+	Status InferenceInstance::WarmupExecution(TensorRTResources& resources) noexcept
+	{
+		if (!resources.context ||
+			resources.deviceId < 0 ||
+			resources.stream.Get() == nullptr ||
+			resources.inputs.empty() ||
+			resources.outputs.empty() ||
+			resources.inferenceGraph != nullptr)
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		if (!CheckCuda(
+			cudaSetDevice(resources.deviceId),
+			"cudaSetDevice during warmup"))
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		const auto stream = resources.stream.Get();
+
+		const auto failPreparation = [&resources]() noexcept
+			{
+				static_cast<void>(resources.stream.Synchronize());
+				return Status::ResourcePreparationFailed;
+			};
+
+		for (auto& input : resources.inputs)
+		{
+			if (input.DeviceData() == nullptr || input.SizeBytes() == 0)
+			{
+				return failPreparation();
+			}
+
+			// 0 으로 채운 입력 텐서로 워밍업
+			if (!CheckCuda(
+				cudaMemsetAsync(
+					input.DeviceData(),
+					0,
+					input.SizeBytes(),
+					stream),
+				"cudaMemsetAsync during warmup"))
+			{
+				return failPreparation();
+			}
+		}
+
+		// 초기 실행 준비는 Graph 캡처 밖에서 수행
+		if (!resources.context->enqueueV3(stream))
+		{
+			std::fprintf(
+				stderr,
+				"[VisionInference] TensorRT warmup enqueueV3 failed.\n");
+
+			return failPreparation();
+		}
+
+		if (!resources.stream.Synchronize())
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		return Status::Ok;
+	}
+
+	Status InferenceInstance::PrepareCudaGraph(TensorRTResources& resources) noexcept
+	{
+		const Status warmupStatus = WarmupExecution(resources);
+
+		if (warmupStatus != Status::Ok)
+		{
+			return warmupStatus;
+		}
+
+		const auto stream = resources.stream.Get();
+		cudaGraph_t graph = nullptr;
+
+		const auto failPreparation = [&resources, &graph]() noexcept
+			{
+				static_cast<void>(resources.stream.Synchronize());
+
+				if (graph != nullptr)
+				{
+					static_cast<void>(CheckCuda(
+						cudaGraphDestroy(graph),
+						"cudaGraphDestroy during preparation failure"));
+
+					graph = nullptr;
+				}
+
+				static_cast<void>(resources.ResetGraph());
+				return Status::ResourcePreparationFailed;
+			};
+
+		if (!CheckCuda(
+			cudaStreamBeginCapture(
+				stream,
+				cudaStreamCaptureModeThreadLocal),
+			"cudaStreamBeginCapture"))
+		{
+			return failPreparation();
+		}
+
+		// TensorRT가 등록하는 GPU 작업 기록
+		const bool enqueued = resources.context->enqueueV3(stream);
+
+		const auto captureStatus = cudaStreamEndCapture(stream, &graph);
+		const bool captured = CheckCuda(captureStatus, "cudaStreamEndCapture");
+
+		if (!enqueued)
+		{
+			std::fprintf(
+				stderr,
+				"[VisionInference] TensorRT enqueueV3 during capture failed.\n");
+		}
+
+		if (!enqueued || !captured || graph == nullptr)
+		{
+			return failPreparation();
+		}
+
+		// 캡처한 작업 구조로 반복 실행 가능한 Graph 를 만든다.
+		if (!CheckCuda(
+			cudaGraphInstantiate(
+				&resources.inferenceGraph,
+				graph,
+				0),
+			"cudaGraphInstantiate"))
+		{
+			return failPreparation();
+		}
+
+		// Graph 가 생성되었으므로 캡처 원본은 삭제
+		if (!CheckCuda(
+			cudaGraphDestroy(graph),
+			"cudaGraphDestroy"))
+		{
+			return failPreparation();
+		}
+
+		graph = nullptr;
+
+		// 그래프 업로드
+		if (!CheckCuda(
+			cudaGraphUpload(resources.inferenceGraph, stream),
+			"cudaGraphUpload"))
+		{
+			return failPreparation();
+		}
+
+		if (!resources.stream.Synchronize())
+		{
+			return failPreparation();
 		}
 
 		return Status::Ok;

@@ -28,6 +28,9 @@ namespace VisionInference
 
 		HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable;
 		
+		// Open 시 결정하며, TensorRT 추론 구간에 CUDA Graph를 사용한다.
+		bool useCudaGraph = false;
+
 		// 대기 중과 실행 중 요청을 합친 최대 개수
 		std::size_t maxPendingRequests = 8;
 
