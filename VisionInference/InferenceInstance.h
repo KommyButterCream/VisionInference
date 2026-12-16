@@ -73,6 +73,10 @@ namespace VisionInference::Detail
             TensorRTResources& resources,
             std::size_t& deviceStrideBytes) noexcept;
 
+        [[nodiscard]] Status PrepareBatch(TensorRTResources& resources, const char* inputName) noexcept;
+
+        [[nodiscard]] Status SetBatchSize(TensorRTResources& resources, std::size_t batchSize) noexcept;
+
         Status PrepareTensorInfo(TensorRTResources& resources);
 
         Status PrepareExecution(TensorRTResources& resources, HostMemoryMode hostMemoryMode);

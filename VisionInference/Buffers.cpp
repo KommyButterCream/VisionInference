@@ -2,7 +2,7 @@
 
 #include <cstdio> // for std::fprintf, stderr
 #include <cstddef> // for std::size_t
-#include <cstdint> // for std::uint64_t
+#include <cstdint> // for std::int64_t, std::uint64_t
 #include <limits> // for std::numeric_limits
 #include <string> // for std::string
 #include <utility> // for std::move, std::swap
@@ -334,7 +334,7 @@ namespace VisionInference::Detail
         {
             const auto dimension = shape.d[index];
 
-            // 현재는 고정된 양수 크기의 차원만 지원한다.
+            // Context에서 확정한 양수 차원만 받는다.
             if (dimension <= 0)
             {
                 return false;
@@ -360,16 +360,21 @@ namespace VisionInference::Detail
         m_name = std::move(preparedName);
         m_shape = shape;
         m_dataType = dataType;
+        m_elementsPerImage = elementCount / static_cast<std::size_t>(shape.d[0]);
         m_elementCount = elementCount;
         m_byteSize = elementCount * sizeof(float);
 
         return true;
     }
 
-    bool TensorBuffer::Allocate(int deviceId, HostMemoryMode hostMemoryMode)
+    bool TensorBuffer::Allocate(
+        int deviceId,
+        HostMemoryMode hostMemoryMode,
+        std::size_t maxBatchSize)
     {
         if (deviceId < 0 ||
-            m_elementCount == 0 ||
+            maxBatchSize == 0 ||
+            m_elementsPerImage == 0 ||
             m_byteSize == 0 ||
             m_device.Data() != nullptr ||
             !m_host.empty() ||
@@ -384,12 +389,27 @@ namespace VisionInference::Detail
             return false;
         }
 
+        constexpr auto maxSize = (std::numeric_limits<std::size_t>::max)();
+
+        if (maxBatchSize > maxSize / sizeof(float) / m_elementsPerImage)
+        {
+            return false;
+        }
+
+        const auto capacityElements = maxBatchSize * m_elementsPerImage;
+        if (capacityElements < m_elementCount)
+        {
+            return false;
+        }
+
+        const auto capacityBytes = capacityElements * sizeof(float);
+
         if (hostMemoryMode == HostMemoryMode::Pageable)
         {
             // GPU 할당까지 성공하기 전에는 CPU 메모리를 멤버에 연결하지 않는다.
-            std::vector<float> host(m_elementCount, 0.0f);
+            std::vector<float> host(capacityElements, 0.0f);
 
-            if (!m_device.Allocate(m_byteSize, deviceId))
+            if (!m_device.Allocate(capacityBytes, deviceId))
             {
                 return false;
             }
@@ -400,7 +420,7 @@ namespace VisionInference::Detail
         }
         else
         {
-            if (!m_device.Allocate(m_byteSize, deviceId))
+            if (!m_device.Allocate(capacityBytes, deviceId))
             {
                 return false;
             }
@@ -408,7 +428,7 @@ namespace VisionInference::Detail
             void* host = nullptr;
 
             if (!CheckCuda(
-                cudaMallocHost(&host, m_byteSize),
+                cudaMallocHost(&host, capacityBytes),
                 "cudaMallocHost"))
             {
                 // host 할당에 실패하면 먼저 확보한 GPU 메모리도 정리한다.
@@ -418,10 +438,26 @@ namespace VisionInference::Detail
 
             m_pinnedHost = static_cast<float*>(host);
 
-            std::fill_n(m_pinnedHost, m_elementCount, 0.0f);
+            std::fill_n(m_pinnedHost, capacityElements, 0.0f);
 
             return true;
         }
+    }
+
+    bool TensorBuffer::SetBatchSize(std::size_t batchSize) noexcept
+    {
+        // 할당 용량을 먼저 확인하면 이후 두 곱셈도 범위를 넘지 않는다.
+        if (batchSize == 0 || m_elementsPerImage == 0 ||
+            (m_host.empty() && !m_pinnedHost) ||
+            batchSize > CapacityBytes() / sizeof(float) / m_elementsPerImage)
+        {
+            return false;
+        }
+
+        m_shape.d[0] = static_cast<std::int64_t>(batchSize);
+        m_elementCount = batchSize * m_elementsPerImage;
+        m_byteSize = m_elementCount * sizeof(float);
+        return true;
     }
 
     void TensorBuffer::Reset() noexcept
@@ -453,6 +489,7 @@ namespace VisionInference::Detail
         m_name.clear();
         m_shape = {};
         m_dataType = nvinfer1::DataType::kFLOAT;
+        m_elementsPerImage = 0;
         m_elementCount = 0;
         m_byteSize = 0;
     }

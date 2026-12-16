@@ -13,7 +13,7 @@
 #include <exception> // for std::exception
 #include <new> // for std::bad_alloc
 #include <cstdio> // for std::fprintf, stderr
-#include <cstdint> // for std::int32_t
+#include <cstdint> // for std::int32_t, std::int64_t
 #include <memory> // for std::unique_ptr, std::make_unique
 #include <vector> // for std::vector
 #include <cstddef> // for std::size_t
@@ -58,6 +58,9 @@ namespace VisionInference::Detail
 		std::int32_t deviceId = -1;
 
 		bool executionFailed = false;
+		bool dynamicBatch = false;
+		std::size_t maxBatchSize = 1;     // 세션이 허용하는 이미지 수 상한
+		std::size_t currentBatchSize = 1; // Context와 텐서에 적용된 이미지 수
 
 		std::unique_ptr<nvinfer1::IRuntime> runtime;
 		std::unique_ptr<nvinfer1::ICudaEngine> engine;
@@ -138,7 +141,7 @@ namespace VisionInference::Detail
 			return closeStatus;
 		}
 
-		if (enginePath.empty() || options.deviceId < 0)
+		if (enginePath.empty() || options.deviceId < 0 || options.maxBatchSize == 0)
 		{
 			return Status::InvalidArgument;
 		}
@@ -171,6 +174,7 @@ namespace VisionInference::Detail
 			resources->preprocessBackend = options.preprocessBackend;
 			resources->postprocessBackend = options.postprocessBackend;
 			resources->useCudaGraph = options.useCudaGraph;
+			resources->maxBatchSize = options.maxBatchSize;
 
 			std::unique_ptr<InferenceInterface> task;
 
@@ -218,6 +222,22 @@ namespace VisionInference::Detail
 			if (status != Status::Ok)
 			{
 				return status;
+			}
+
+			// 최대 출력도 할당 범위에 맞는지 확인한 후 단일 이미지 상태로 복원한다.
+			if (resources->maxBatchSize > 1)
+			{
+				status = SetBatchSize(*resources, resources->maxBatchSize);
+				if (status != Status::Ok)
+				{
+					return status;
+				}
+
+				status = SetBatchSize(*resources, 1);
+				if (status != Status::Ok)
+				{
+					return status;
+				}
 			}
 
 			if (resources->useCudaGraph)
@@ -320,7 +340,7 @@ namespace VisionInference::Detail
 			return Status::InvalidArgument;
 		}
 
-		// 동적 shape 실행을 연결하기 전에는 여러 장을 한 장으로 처리하지 않는다.
+		// Task별 전후처리가 연결될 때까지 여러 장의 실행을 제한한다.
 		if (images.size() != 1)
 		{
 			return Status::UnsupportedOption;
@@ -353,6 +373,12 @@ namespace VisionInference::Detail
 		{
 			resources.executionFailed = true;
 			return Status::ExecutionFailed;
+		}
+
+		const Status batchStatus = SetBatchSize(resources, images.size());
+		if (batchStatus != Status::Ok)
+		{
+			return batchStatus;
 		}
 
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
@@ -832,9 +858,137 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
+	Status InferenceInstance::PrepareBatch(TensorRTResources& resources, const char* inputName) noexcept
+	{
+		auto shape = resources.engine->getTensorShape(inputName);
+		if (shape.nbDims != 4)
+		{
+			return Status::UnsupportedModel;
+		}
+
+		// 공간 크기와 채널 수는 고정하고 첫 번째 차원만 변경한다.
+		for (int axis = 1; axis < shape.nbDims; ++axis)
+		{
+			if (shape.d[axis] <= 0)
+			{
+				return Status::UnsupportedModel;
+			}
+		}
+
+		if (shape.d[0] == 1)
+		{
+			return resources.maxBatchSize == 1 ? Status::Ok : Status::UnsupportedOption;
+		}
+
+		if (shape.d[0] != -1 || resources.engine->getNbOptimizationProfiles() < 1)
+		{
+			return Status::UnsupportedModel;
+		}
+
+		// 최초 Context에 할당된 프로파일 0을 사용한다.
+		constexpr int profile = 0;
+		using Selector = nvinfer1::OptProfileSelector;
+		const auto minShape = resources.engine->getProfileShape(inputName, profile, Selector::kMIN);
+		const auto optShape = resources.engine->getProfileShape(inputName, profile, Selector::kOPT);
+		const auto maxShape = resources.engine->getProfileShape(inputName, profile, Selector::kMAX);
+
+		if (minShape.nbDims != shape.nbDims || optShape.nbDims != shape.nbDims ||
+			maxShape.nbDims != shape.nbDims || minShape.d[0] != 1 ||
+			optShape.d[0] < 1 || maxShape.d[0] < optShape.d[0])
+		{
+			return Status::UnsupportedModel;
+		}
+
+		// 하나의 Graph를 서로 다른 실행 크기에 재사용할 수 없다.
+		if (std::cmp_greater(resources.maxBatchSize, maxShape.d[0]) ||
+			(resources.maxBatchSize > 1 && resources.useCudaGraph))
+		{
+			return Status::UnsupportedOption;
+		}
+
+		shape.d[0] = 1;
+		if (resources.context->getOptimizationProfile() != profile ||
+			!resources.context->setInputShape(inputName, shape))
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		resources.dynamicBatch = true;
+
+		return Status::Ok;
+	}
+
+	Status InferenceInstance::SetBatchSize(TensorRTResources& resources, std::size_t batchSize) noexcept
+	{
+		if (batchSize == 0 || batchSize > resources.maxBatchSize)
+		{
+			return Status::InvalidArgument;
+		}
+
+		if (resources.executionFailed)
+		{
+			return Status::ExecutionFailed;
+		}
+
+		if (batchSize == resources.currentBatchSize)
+		{
+			return Status::Ok;
+		}
+
+		if (!resources.dynamicBatch || resources.inferenceGraph != nullptr)
+		{
+			return Status::UnsupportedOption;
+		}
+
+		auto& input = resources.inputs.front();
+		auto shape = input.Shape();
+		shape.d[0] = static_cast<std::int64_t>(batchSize);
+
+		// 변경 도중 실패하면 Context와 버퍼 상태가 달라질 수 있어 재실행을 막는다.
+		resources.executionFailed = true;
+		if (!resources.context->setInputShape(input.Name().c_str(), shape))
+		{
+			return Status::ExecutionFailed;
+		}
+
+		for (auto& output : resources.outputs)
+		{
+			const auto actual = resources.context->getTensorShape(output.Name().c_str());
+			const auto& expected = output.Shape();
+			if (actual.nbDims != expected.nbDims || actual.d[0] != shape.d[0])
+			{
+				return Status::UnsupportedModel;
+			}
+
+			for (int axis = 1; axis < actual.nbDims; ++axis)
+			{
+				if (actual.d[axis] != expected.d[axis])
+				{
+					return Status::UnsupportedModel;
+				}
+			}
+
+			if (!output.SetBatchSize(batchSize))
+			{
+				return Status::InternalError;
+			}
+		}
+
+		if (!input.SetBatchSize(batchSize))
+		{
+			return Status::InternalError;
+		}
+
+		resources.currentBatchSize = batchSize;
+		resources.executionFailed = false;
+
+		return Status::Ok;
+	}
+
 	Status InferenceInstance::PrepareTensorInfo(TensorRTResources& resources)
 	{
 		if (!resources.engine ||
+			!resources.context ||
 			!resources.inputs.empty() ||
 			!resources.outputs.empty())
 		{
@@ -848,7 +1002,7 @@ namespace VisionInference::Detail
 			return Status::UnsupportedModel;
 		}
 
-		// 첫번째 for loop 으로 개수 확인
+		const char* inputName = nullptr;
 		std::size_t inputCount = 0;
 		std::size_t outputCount = 0;
 
@@ -865,6 +1019,7 @@ namespace VisionInference::Detail
 
 			if (mode == nvinfer1::TensorIOMode::kINPUT)
 			{
+				inputName = name;
 				++inputCount;
 			}
 			else if (mode == nvinfer1::TensorIOMode::kOUTPUT)
@@ -877,9 +1032,15 @@ namespace VisionInference::Detail
 			}
 		}
 
-		if (inputCount == 0 || outputCount == 0)
+		if (inputCount != 1 || outputCount == 0)
 		{
 			return Status::UnsupportedModel;
+		}
+
+		const Status batchStatus = PrepareBatch(resources, inputName);
+		if (batchStatus != Status::Ok)
+		{
+			return batchStatus;
 		}
 
 		std::vector<TensorBuffer> inputs(inputCount);
@@ -888,7 +1049,7 @@ namespace VisionInference::Detail
 		std::size_t inputIndex = 0;
 		std::size_t outputIndex = 0;
 
-		// 두번째 for loop 으로 정보 입력
+		// Batch 1 기준으로 Task가 사용할 이미지 한 장의 크기를 확정한다.
 		for (int index = 0; index < tensorCount; ++index)
 		{
 			const char* name = resources.engine->getIOTensorName(index);
@@ -917,10 +1078,9 @@ namespace VisionInference::Detail
 				return Status::UnsupportedModel;
 			}
 
-			if (!buffer->SetInfo(
-				name,
-				resources.engine->getTensorShape(name),
-				resources.engine->getTensorDataType(name)))
+			const auto shape = resources.context->getTensorShape(name);
+			if (shape.nbDims <= 0 || shape.d[0] != 1 ||
+				!buffer->SetInfo(name, shape, resources.engine->getTensorDataType(name)))
 			{
 				std::fprintf(
 					stderr,
@@ -990,7 +1150,7 @@ namespace VisionInference::Detail
 
 		for (auto& input : resources.inputs)
 		{
-			if (!input.Allocate(resources.deviceId, hostMemoryMode))
+			if (!input.Allocate(resources.deviceId, hostMemoryMode, resources.maxBatchSize))
 			{
 				return Status::ResourcePreparationFailed;
 			}
@@ -998,7 +1158,7 @@ namespace VisionInference::Detail
 
 		for (auto& output : resources.outputs)
 		{
-			if (!output.Allocate(resources.deviceId, hostMemoryMode))
+			if (!output.Allocate(resources.deviceId, hostMemoryMode, resources.maxBatchSize))
 			{
 				return Status::ResourcePreparationFailed;
 			}

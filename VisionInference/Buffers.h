@@ -86,7 +86,7 @@ namespace VisionInference::Detail
 
     private:
         void* m_data = nullptr;
-        std::size_t m_byteSize = 0;
+        std::size_t m_byteSize = 0; // GPU에 실제 할당된 바이트 수
         int m_deviceId = -1;
     };
 
@@ -134,7 +134,22 @@ namespace VisionInference::Detail
             const nvinfer1::Dims& shape,
             nvinfer1::DataType dataType);
 
-        [[nodiscard]] bool Allocate(int deviceId, HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable);
+        [[nodiscard]] bool Allocate(
+            int deviceId,
+            HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable,
+            std::size_t maxBatchSize = 1);
+
+        [[nodiscard]] bool SetBatchSize(std::size_t batchSize) noexcept;
+
+        [[nodiscard]] std::size_t ElementsPerImage() const noexcept
+        {
+            return m_elementsPerImage;
+        }
+
+        [[nodiscard]] std::size_t CapacityBytes() const noexcept
+        {
+            return m_device.SizeBytes();
+        }
 
         void Reset() noexcept;
 
@@ -170,7 +185,12 @@ namespace VisionInference::Detail
                 return { m_pinnedHost, m_elementCount };
             }
 
-            return m_host;
+            if (m_host.empty())
+            {
+                return {};
+            }
+
+            return { m_host.data(), m_elementCount };
         }
 
         [[nodiscard]] std::span<const float> Host() const noexcept
@@ -180,7 +200,12 @@ namespace VisionInference::Detail
                 return { m_pinnedHost, m_elementCount };
             }
 
-            return m_host;
+            if (m_host.empty())
+            {
+                return {};
+            }
+
+            return { m_host.data(), m_elementCount };
         }
 
         [[nodiscard]] void* DeviceData() noexcept
@@ -195,15 +220,16 @@ namespace VisionInference::Detail
 
     private:
         std::string m_name;
-        nvinfer1::Dims m_shape{};
+        nvinfer1::Dims m_shape{}; // 현재 실행 크기이며 첫 번째 차원은 Batch 수량
         nvinfer1::DataType m_dataType = nvinfer1::DataType::kFLOAT;
 
-        std::size_t m_elementCount = 0;
-        std::size_t m_byteSize = 0;
+        std::size_t m_elementsPerImage = 0; // 이미지 한 장에 해당하는 텐서 원소 수
+        std::size_t m_elementCount = 0;     // 현재 Batch 전체의 원소 수
+        std::size_t m_byteSize = 0;         // 현재 Batch의 실제 복사 크기(바이트)
 
-        std::vector<float> m_host;
-        float* m_pinnedHost = nullptr;
+        std::vector<float> m_host; // Pageable 모드의 최대 Batch 저장 공간
+        float* m_pinnedHost = nullptr; // Pinned 모드에서만 사용하는 Host 주소
 
-        DeviceBuffer m_device;
+        DeviceBuffer m_device; // 최대 Batch를 담는 연속된 GPU 메모리
     };
 }
