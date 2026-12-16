@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <span> // for std::span
 #include <opencv2/core/mat.hpp> // for cv::Mat
 
 #include "InferenceResult.h"
@@ -51,9 +52,9 @@ namespace VisionInference::Detail
         [[nodiscard]] bool IsOpen() const noexcept;
 
         [[nodiscard]] Status Inference(
-            const cv::Mat& image,
+            std::span<const cv::Mat> images,
             const InferenceOptions& options,
-            TaskResult& result,
+            std::span<TaskResult> results,
             GpuTiming* timing = nullptr) noexcept;
 
         [[nodiscard]] std::size_t ResultCapacity() const noexcept;

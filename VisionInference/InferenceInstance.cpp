@@ -6,6 +6,7 @@
 #include "SegmentationTask.h"
 #include "VisionInferenceConfig.h"
 
+#include <span> // for std::span
 #include <cuda_runtime_api.h> // for cudaError_t, cudaSuccess, cudaGetDeviceCount, cudaSetDevice, cudaMemcpyAsync, cudaMemcpy2DAsync, cudaMemcpyHostToDevice, cudaMemsetAsync, cudaGraph_t, cudaGraphExec_t, cudaGraphExecDestroy, cudaStreamBeginCapture, cudaStreamCaptureModeThreadLocal, cudaStreamEndCapture, cudaGraphInstantiate, cudaGraphDestroy, cudaGraphUpload, cudaGraphLaunch
 #include <NvInferRuntime.h> // for nvinfer1::ILogger, nvinfer1::IRuntime, nvinfer1::ICudaEngine, nvinfer1::IExecutionContext
 
@@ -304,9 +305,9 @@ namespace VisionInference::Detail
 	}
 
 	Status InferenceInstance::Inference(
-		const cv::Mat& image,
+		std::span<const cv::Mat> images,
 		const InferenceOptions& options,
-		TaskResult& result,
+		std::span<TaskResult> results,
 		GpuTiming* timing) noexcept
 	{
 		if (timing != nullptr)
@@ -314,6 +315,19 @@ namespace VisionInference::Detail
 			*timing = {};
 		}
 
+		if (images.empty() || images.size() != results.size())
+		{
+			return Status::InvalidArgument;
+		}
+
+		// 동적 shape 실행을 연결하기 전에는 여러 장을 한 장으로 처리하지 않는다.
+		if (images.size() != 1)
+		{
+			return Status::UnsupportedOption;
+		}
+
+		const auto& image = images.front();
+		auto& result = results.front();
 		result.Clear();
 
 		if (!IsOpen())

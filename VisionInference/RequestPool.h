@@ -26,7 +26,8 @@ namespace VisionInference::Detail
 			std::size_t capacity,
 			TaskKind taskKind,
 			std::size_t resultCapacity,
-			std::size_t resultBufferBudgetBytes = 0) noexcept;
+			std::size_t maxBatchSize,
+			std::size_t resultBufferBudgetBytes) noexcept;
 
 		[[nodiscard]] std::shared_ptr<InferenceRequest> Acquire();
 
@@ -36,7 +37,7 @@ namespace VisionInference::Detail
 		}
 
 	private:
-		RequestPool(std::size_t capacity, TaskKind taskKind, std::size_t resultCapacity);
+		explicit RequestPool(std::size_t capacity);
 
 		void Release(std::size_t index) noexcept;
 

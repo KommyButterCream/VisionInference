@@ -13,9 +13,10 @@ namespace VisionInference::Detail
         std::size_t capacity,
         TaskKind taskKind,
         std::size_t resultCapacity,
+        std::size_t maxBatchSize,
         std::size_t resultBufferBudgetBytes) noexcept
     {
-        if (capacity == 0 || resultCapacity == 0)
+        if (capacity == 0 || resultCapacity == 0 || maxBatchSize == 0)
         {
             return nullptr;
         }
@@ -54,7 +55,14 @@ namespace VisionInference::Detail
             return nullptr;
         }
 
-        const std::size_t bytesPerRequest = resultCapacity * elementBytes;
+        const std::size_t bytesPerImage = resultCapacity * elementBytes;
+
+        if (maxBatchSize > maxSize / bytesPerImage)
+        {
+            return nullptr;
+        }
+
+        const std::size_t bytesPerRequest = maxBatchSize * bytesPerImage;
 
         if (capacity > maxSize / bytesPerRequest)
         {
@@ -71,38 +79,53 @@ namespace VisionInference::Detail
 
         try
         {
-            auto pool = std::shared_ptr<RequestPool>(new RequestPool(capacity, taskKind, resultCapacity));
+            auto pool = std::shared_ptr<RequestPool>(new RequestPool(capacity));
 
             std::size_t remainingBytes = budget;
 
-            for (const auto& request : pool->m_requests)
+            for (auto& request : pool->m_requests)
             {
-                std::size_t reservedCount = 0;
+                // 실제 요청 수량과 별개로 슬롯마다 최대 개수까지 준비한다.
+                request.images.resize(maxBatchSize);
+                request.results.resize(maxBatchSize);
 
-                switch (taskKind)
+                if (taskKind == TaskKind::Segmentation)
                 {
-                case TaskKind::Classification:
-                    reservedCount = request.result.classification.capacity();
-                    break;
-
-                case TaskKind::Detection:
-                    reservedCount = request.result.detection.capacity();
-                    break;
-
-                case TaskKind::Segmentation:
-                    reservedCount = request.result.segmentation.capacity();
-                    break;
-
-                default:
-                    return nullptr;
+                    request.segmentationPixelLimit = resultCapacity;
                 }
 
-                if (reservedCount > remainingBytes / elementBytes)
+                for (auto& result : request.results)
                 {
-                    return nullptr;
-                }
+                    std::size_t reservedCount = 0;
 
-                remainingBytes -= reservedCount * elementBytes;
+                    switch (taskKind)
+                    {
+                    case TaskKind::Classification:
+                        result.classification.reserve(resultCapacity);
+                        reservedCount = result.classification.capacity();
+                        break;
+
+                    case TaskKind::Detection:
+                        result.detection.reserve(resultCapacity);
+                        reservedCount = result.detection.capacity();
+                        break;
+
+                    case TaskKind::Segmentation:
+                        result.segmentation.reserve(resultCapacity);
+                        reservedCount = result.segmentation.capacity();
+                        break;
+
+                    default:
+                        return nullptr;
+                    }
+
+                    if (reservedCount > remainingBytes / elementBytes)
+                    {
+                        return nullptr;
+                    }
+
+                    remainingBytes -= reservedCount * elementBytes;
+                }
             }
 
             return pool;
@@ -113,28 +136,12 @@ namespace VisionInference::Detail
         }
     }
 
-    RequestPool::RequestPool(std::size_t capacity, TaskKind taskKind, std::size_t resultCapacity)
+    RequestPool::RequestPool(std::size_t capacity)
         : m_requests(capacity)
         , m_freeIndices(capacity)
     {
         for (std::size_t index = 0; index < capacity; ++index)
         {
-            auto& request = m_requests[index];
-
-            if (taskKind == TaskKind::Classification)
-            {
-                request.result.classification.reserve(resultCapacity);
-            }
-            else if (taskKind == TaskKind::Detection)
-            {
-                request.result.detection.reserve(resultCapacity);
-            }
-            else if (taskKind == TaskKind::Segmentation)
-            {
-                request.result.segmentation.reserve(resultCapacity);
-                request.segmentationPixelLimit = resultCapacity;
-            }
-
             m_freeIndices[index] = capacity - 1 - index;
         }
     }

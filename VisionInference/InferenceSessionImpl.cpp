@@ -34,7 +34,7 @@ namespace VisionInference::Detail
             return closeStatus;
         }
 
-        if (options.maxPendingRequests == 0)
+        if (options.maxPendingRequests == 0 || options.maxBatchSize == 0)
         {
             return Status::InvalidArgument;
         }
@@ -83,6 +83,7 @@ namespace VisionInference::Detail
                 requestCapacity,
                 options.taskKind,
                 resultCapacity,
+                options.maxBatchSize,
                 options.resultBufferBudgetBytes);
 
             if (!pool)
@@ -300,21 +301,26 @@ namespace VisionInference::Detail
                 --m_queued;
             }
 
-            // 추론 중에는 queueLock 을 보유하지 않는다.
-            const Status status = m_instance.Inference(
-                request->image,
-                request->options,
-                request->result);
+            // 슬롯의 예약 공간 중 실제 접수된 범위만 전달한다.
+            const auto images = std::span<const cv::Mat>{ request->images }.first(request->batchSize);
+            const auto results = std::span<TaskResult>{ request->results }.first(request->batchSize);
+
+            const Status status = m_instance.Inference(images, request->options, results);
 
             if (status != Status::Ok)
             {
-                // 실패한 요청에서는 부분적으로 작성된 결과를 공개하지 않는다.
-                request->result.Clear();
+                // 일부만 처리된 결과는 공개하지 않는다.
+                for (auto& result : results)
+                {
+                    result.Clear();
+                }
             }
 
-            // 외부 버퍼를 가리키던 헤더만 정리
-            // 원본 이미지 소유권은 caller 가 가지고 있다.
-            request->image.release();
+            // 결과 조회에 필요한 batchSize는 슬롯 반환 시까지 유지한다.
+            for (std::size_t i = 0; i < request->batchSize; ++i)
+            {
+                request->images[i].release();
+            }
 
             {
                 std::lock_guard queueLock(m_queueMutex);
