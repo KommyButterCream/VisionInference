@@ -46,12 +46,12 @@ namespace VisionInference
 			return 0;
 		}
 
-		return 1;
+		return m_request->batchSize;
 	}
 
 	std::span<const ClassificationScore> InferenceResult::Classification(std::size_t imageIndex) const noexcept
 	{
-		if (m_status != Status::Ok || !m_request || imageIndex != 0)
+		if (imageIndex >= BatchSize())
 		{
 			return {};
 		}
@@ -61,12 +61,12 @@ namespace VisionInference
 			return {};
 		}
 
-		return std::span<const ClassificationScore>{ m_request->result.classification };
+		return std::span<const ClassificationScore>{ m_request->results[imageIndex].classification };
 	}
 
 	std::span<const DetectionBox> InferenceResult::Detection(std::size_t imageIndex) const noexcept
 	{
-		if (m_status != Status::Ok || !m_request || imageIndex != 0)
+		if (imageIndex >= BatchSize())
 		{
 			return {};
 		}
@@ -76,12 +76,12 @@ namespace VisionInference
 			return {};
 		}
 
-		return std::span<const DetectionBox>{ m_request->result.detection };
+		return std::span<const DetectionBox>{ m_request->results[imageIndex].detection };
 	}
 
 	SegmentationMap InferenceResult::Segmentation(std::size_t imageIndex) const noexcept
 	{
-		if (m_status != Status::Ok || !m_request || imageIndex != 0)
+		if (imageIndex >= BatchSize())
 		{
 			return {};
 		}
@@ -91,7 +91,7 @@ namespace VisionInference
 			return {};
 		}
 
-		const auto& result = m_request->result;
+		const auto& result = m_request->results[imageIndex];
 
 		if (result.segmentationWidth <= 0 || result.segmentationHeight <= 0)
 		{

@@ -19,7 +19,7 @@ namespace VisionInference
 		// CLS/OBJ에서는 사용하지 않는다.
 		std::int32_t segmentationClassCount = 0;
 
-		// SEG 요청 하나가 반환할 클래스 맵의 최대 픽셀 수.
+		// SEG 이미지 한 장이 반환할 클래스 맵의 최대 픽셀 수.
 		// SEG에서는 반드시 지정하며, 모델 입력 크기와는 별개다.
 		std::size_t segmentationMaxPixels = 0;
 
@@ -41,6 +41,9 @@ namespace VisionInference
 		// 풀에서 사전 준비할 결과 배열의 데이터 용량 예산
 		// 0이면 모델 정보와 요청 슬롯 개수로 계산
 		std::size_t resultBufferBudgetBytes = 0;
+
+		// 한 요청에 포함할 수 있는 최대 이미지 수
+		std::size_t maxBatchSize = 1;
 	};
 
 	struct ClassificationOptions

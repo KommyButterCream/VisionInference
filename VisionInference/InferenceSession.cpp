@@ -3,6 +3,7 @@
 
 #include <filesystem> // for std::filesystem::path
 #include <memory> // for std::make_unique
+#include <span> // for std::span
 
 namespace VisionInference
 {
@@ -30,14 +31,28 @@ namespace VisionInference
         const cv::Mat& image,
         const InferenceOptions& options) noexcept
     {
-        // 동기 호출도 동일한 큐와 접수 한도를 사용한다.
-        return InferenceAsync(image, options).GetResult();
+        return Inference(std::span<const cv::Mat>{ &image, 1 }, options);
+    }
+
+    InferenceResult InferenceSession::Inference(
+        std::span<const cv::Mat> images,
+        const InferenceOptions& options) noexcept
+    {
+        // 단일 요청과 Batch 요청 모두 같은 큐와 접수 한도를 사용한다.
+        return InferenceAsync(images, options).GetResult();
     }
 
     RequestToken InferenceSession::InferenceAsync(
         const cv::Mat& image,
         const InferenceOptions& options) noexcept
     {
-        return m_impl->InferenceAsync(image, options);
+        return InferenceAsync(std::span<const cv::Mat>{ &image, 1 }, options);
+    }
+
+    RequestToken InferenceSession::InferenceAsync(
+        std::span<const cv::Mat> images,
+        const InferenceOptions& options) noexcept
+    {
+        return m_impl->InferenceAsync(images, options);
     }
 }

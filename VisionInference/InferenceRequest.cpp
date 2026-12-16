@@ -9,76 +9,93 @@
 #include <new> // for std::bad_alloc
 #include <utility> // for std::move
 #include <variant> // for std::holds_alternative
+#include <span> // for std::span
 
 namespace VisionInference::Detail
 {
-    Status InferenceRequest::SetInput(const cv::Mat& source, const InferenceOptions& requestOptions) noexcept
+    Status InferenceRequest::SetInput(
+        std::span<const cv::Mat> sources,
+        const InferenceOptions& requestOptions) noexcept
     {
-        if (m_ready ||
-            source.empty() ||
-            source.dims != 2 ||
-            source.type() != CV_8UC3 ||
-            source.rows <= 0 ||
-            source.cols <= 0 ||
+        if (m_ready || batchSize != 0 || sources.empty() ||
+            sources.size() > images.size() || sources.size() > results.size() ||
             requestOptions.valueless_by_exception())
         {
             return Status::InvalidArgument;
         }
 
         constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+        const bool segmentation = std::holds_alternative<SegmentationOptions>(requestOptions);
 
-        const auto width = static_cast<std::size_t>(source.cols);
-        const auto height = static_cast<std::size_t>(source.rows);
-        const std::size_t rowStride = source.step[0];
-
-        if (width > maxSize / 3)
+        // 한 장이라도 유효하지 않으면 슬롯을 변경하지 않는다.
+        for (const cv::Mat& source : sources)
         {
-            return Status::InvalidArgument;
-        }
-
-        const std::size_t rowBytes = width * 3;
-
-        if (source.step[1] != 3 ||
-            rowStride < rowBytes ||
-            rowStride > maxSize / height)
-        {
-            return Status::InvalidArgument;
-        }
-
-        if (std::holds_alternative<SegmentationOptions>(requestOptions))
-        {
-            if (width > maxSize / height)
+            if (source.empty() || source.dims != 2 || source.type() != CV_8UC3 ||
+                source.rows <= 0 || source.cols <= 0)
             {
                 return Status::InvalidArgument;
             }
 
-            const std::size_t pixelCount = width * height;
+            const auto width = static_cast<std::size_t>(source.cols);
+            const auto height = static_cast<std::size_t>(source.rows);
+            const std::size_t rowStride = source.step[0];
 
-            // 이 슬롯에 준비된 클래스 맵 저장 한도를 넘는 요청은 거부한다.
-            if (segmentationPixelLimit == 0 ||
-                pixelCount > segmentationPixelLimit)
+            if (width > maxSize / 3)
             {
-                return Status::ResourceExhausted;
+                return Status::InvalidArgument;
+            }
+
+            const std::size_t rowBytes = width * 3;
+
+            if (source.step[1] != 3 ||
+                rowStride < rowBytes ||
+                rowStride > maxSize / height)
+            {
+                return Status::InvalidArgument;
+            }
+
+            if (segmentation)
+            {
+                if (width > maxSize / height)
+                {
+                    return Status::InvalidArgument;
+                }
+
+                const std::size_t pixelCount = width * height;
+
+                // 이 슬롯에 준비된 클래스 맵 저장 한도를 넘는 요청은 거부한다.
+                if (segmentationPixelLimit == 0 ||
+                    pixelCount > segmentationPixelLimit)
+                {
+                    return Status::ResourceExhausted;
+                }
             }
         }
 
         try
         {
-            cv::Mat borrowed(source.rows, source.cols, source.type(), source.data, rowStride);
+            for (std::size_t i = 0; i < sources.size(); ++i)
+            {
+                const auto& source = sources[i];
 
-            InferenceOptions preparedOptions = requestOptions;
+                // 헤더만 보관하고 원본 픽셀의 수명은 호출자가 관리한다.
+                cv::Mat borrowed(source.rows, source.cols, source.type(), source.data, source.step[0]);
+                images[i] = std::move(borrowed);
+            }
 
-            options = std::move(preparedOptions);
-            image = std::move(borrowed);
+            options = requestOptions;
+            batchSize = sources.size();
 
             return Status::Ok;
         }
         catch (const std::bad_alloc&)
         {
+            Reset();
             return Status::OutOfMemory;
         }
         catch (...)
         {
+            Reset();
             return Status::InvalidArgument;
         }
     }
@@ -125,10 +142,20 @@ namespace VisionInference::Detail
 
     void InferenceRequest::Reset() noexcept
     {
-        image.release();
-        options = {};
+        // 입력 준비 중 예외가 발생하면 batchSize가 아직 0일 수 있다.
+        for (auto& image : images)
+        {
+            image.release();
+        }
 
-        result.Clear();
+        // 슬롯별 결과 배열의 예약 용량은 유지한다.
+        for (auto& result : results)
+        {
+            result.Clear();
+        }
+
+        batchSize = 0;
+        options = {};
 
         m_status = Status::InvalidArgument;
         m_ready = false;

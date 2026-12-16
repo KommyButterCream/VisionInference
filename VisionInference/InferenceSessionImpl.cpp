@@ -12,6 +12,7 @@
 #include <thread> // for std::thread
 #include <utility> // for std::move
 #include <vector> // for std::vector
+#include <span> // for std::span
 
 namespace VisionInference::Detail
 {
@@ -174,7 +175,7 @@ namespace VisionInference::Detail
     }
 
     RequestToken InferenceSessionImpl::InferenceAsync(
-        const cv::Mat& image,
+        std::span<const cv::Mat> images,
         const InferenceOptions& options) noexcept
     {
         RequestToken token;
@@ -224,7 +225,7 @@ namespace VisionInference::Detail
                     return token;
                 }
 
-                const Status inputStatus = request->SetInput(image, options);
+                const Status inputStatus = request->SetInput(images, options);
 
                 if (inputStatus != Status::Ok)
                 {

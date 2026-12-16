@@ -10,6 +10,7 @@
 
 #include <filesystem> // for std::filesystem::path
 #include <memory> // for std::unique_ptr
+#include <span> // for std::span
 
 namespace VisionInference
 {
@@ -40,8 +41,14 @@ namespace VisionInference
         // 내부 비동기 경로로 접수한 뒤 완료까지 대기
         [[nodiscard]] VI_API InferenceResult Inference(const cv::Mat& image, const InferenceOptions& options = {}) noexcept;
 
+        // 입력 순서대로 이미지별 결과를 반환한다.
+        [[nodiscard]] VI_API InferenceResult Inference(std::span<const cv::Mat> images, const InferenceOptions& options = {}) noexcept;
+
         // [주의] 원본 이미지 버퍼는 요청 완료까지 유지하고 변경하지 않아야 한다.
         [[nodiscard]] VI_API RequestToken InferenceAsync(const cv::Mat& image, const InferenceOptions& options = {}) noexcept;
+
+        // 모든 원본 픽셀은 요청 완료까지 유지하고 변경하지 않는다.
+        [[nodiscard]] VI_API RequestToken InferenceAsync(std::span<const cv::Mat> images, const InferenceOptions& options = {}) noexcept;
 
     private:
         std::unique_ptr<Detail::InferenceSessionImpl> m_impl;

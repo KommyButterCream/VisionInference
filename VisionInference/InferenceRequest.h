@@ -11,6 +11,7 @@
 #include <mutex> // for std::mutex
 #include <vector> // for std::vector
 #include <cstddef> // for std::size_t
+#include <span> // for std::span
 
 namespace VisionInference::Detail
 {
@@ -30,7 +31,9 @@ namespace VisionInference::Detail
 
     public:
         // 접수 전에 호출, 픽셀을 복사하지 않고 참조만 하고 옵션은 값으로 보관
-        [[nodiscard]] Status SetInput(const cv::Mat& source, const InferenceOptions& requestOptions) noexcept;
+        [[nodiscard]] Status SetInput(
+            std::span<const cv::Mat> sources,
+            const InferenceOptions& requestOptions) noexcept;
 
         [[nodiscard]] Status Wait() const;
 
@@ -38,13 +41,15 @@ namespace VisionInference::Detail
 
         void Reset() noexcept;
 
-        cv::Mat image;
+        // 풀에서 최대 Batch 크기만큼 준비하고 실제 사용 개수만 별도로 관리한다.
+        std::vector<cv::Mat> images;
 
         InferenceOptions options;
 
-        TaskResult result;
+        std::vector<TaskResult> results;
+        std::size_t batchSize = 0;
 
-        // 풀이 생성될 때 설정하며 슬롯 재사용 시에도 유지한다.
+        // SEG 이미지 한 장에 허용되는 최대 픽셀 수
         std::size_t segmentationPixelLimit = 0;
 
     private:

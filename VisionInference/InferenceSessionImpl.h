@@ -12,6 +12,7 @@
 #include <mutex> // for std::mutex
 #include <thread> // for std::thread
 #include <vector> // for std::vector
+#include <span> // for std::span
 
 namespace VisionInference::Detail
 {
@@ -38,7 +39,7 @@ namespace VisionInference::Detail
         [[nodiscard]] Status Close() noexcept;
 
         [[nodiscard]] RequestToken InferenceAsync(
-            const cv::Mat& image,
+            std::span<const cv::Mat> images,
             const InferenceOptions& options) noexcept;
 
     private:
