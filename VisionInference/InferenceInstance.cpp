@@ -402,8 +402,8 @@ namespace VisionInference::Detail
 			return optionStatus;
 		}
 
-		// 검출과 분할은 아직 이미지별 후처리 작업 공간을 지원하지 않는다.
-		if (images.size() > 1 && !std::holds_alternative<ClassificationOptions>(options))
+		// 분할은 아직 단일 클래스 맵을 사용한다.
+		if (images.size() > 1 && std::holds_alternative<SegmentationOptions>(options))
 		{
 			return Status::UnsupportedOption;
 		}
@@ -585,16 +585,15 @@ namespace VisionInference::Detail
 #endif
 		if (useGpuPostprocess)
 		{
-			const Status gpuPostprocessStatus = m_task->PostprocessGpu(
-				resources.outputs,
-				images.front().size(),
-				options,
-				resources.stream.Get(),
-				0);
-
-			if (gpuPostprocessStatus != Status::Ok)
+			for (std::size_t i = 0; i < images.size(); ++i)
 			{
-				return finishWithError(gpuPostprocessStatus);
+				const Status gpuPostprocessStatus = m_task->PostprocessGpu(
+					resources.outputs, images[i].size(), options, resources.stream.Get(), i);
+
+				if (gpuPostprocessStatus != Status::Ok)
+				{
+					return finishWithError(gpuPostprocessStatus);
+				}
 			}
 #if VI_ENABLE_GPU_TIMING
             if (timing != nullptr &&
@@ -605,7 +604,7 @@ namespace VisionInference::Detail
 #endif
 		}
 
-		// CLS의 기본 Download는 전체 출력 텐서를 한 번에 복사한다.
+		// CLS와 OBJ의 기본 Download는 전체 출력 텐서를 한 번에 복사한다.
 		const auto downloadStatus = m_task->Download(
 			resources.outputs, images.front().size(), results.front(), resources.stream.Get());
 		if (downloadStatus != Status::Ok)

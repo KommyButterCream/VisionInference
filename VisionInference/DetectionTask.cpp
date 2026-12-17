@@ -88,7 +88,7 @@ namespace VisionInference::Detail
         const auto& inputShape = input.Shape();
         const auto& outputShape = output.Shape();
 
-        // 현재 입력 계약: 고정 크기의 [1, 3, H, W].
+        // Open 시 Batch 1로 이미지 한 장의 크기를 확정한다.
         if (inputShape.nbDims != 4 ||
             inputShape.d[InputAxis::Batch] != 1 ||
             inputShape.d[InputAxis::Channels] != 3 ||
@@ -169,11 +169,6 @@ namespace VisionInference::Detail
         std::span<TensorBuffer> inputs,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         if (m_targetWidth <= 0 ||
             m_targetHeight <= 0 ||
             m_inputElementCount == 0)
@@ -211,15 +206,15 @@ namespace VisionInference::Detail
 
         auto& input = inputs.front();
         const auto& shape = input.Shape();
-        auto host = input.Host();
+        auto host = input.Host(imageIndex);
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Batch] <= 0 ||
             shape.d[InputAxis::Channels] != 3 ||
             shape.d[InputAxis::Height] != m_targetHeight ||
             shape.d[InputAxis::Width] != m_targetWidth ||
-            input.ElementCount() != m_inputElementCount ||
+            input.ElementsPerImage() != m_inputElementCount ||
             host.size() != m_inputElementCount)
         {
             return Status::InvalidArgument;
@@ -291,11 +286,6 @@ namespace VisionInference::Detail
         cudaStream_t stream,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         if (m_targetWidth <= 0 || m_targetHeight <= 0 || m_inputElementCount == 0)
         {
             return Status::ModelNotOpen;
@@ -329,16 +319,22 @@ namespace VisionInference::Detail
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Batch] <= 0 ||
             shape.d[InputAxis::Channels] != 3 ||
             shape.d[InputAxis::Height] != m_targetHeight ||
             shape.d[InputAxis::Width] != m_targetWidth ||
-            input.ElementCount() != m_inputElementCount)
+            input.ElementsPerImage() != m_inputElementCount)
         {
             return Status::InvalidArgument;
         }
 
-        if (input.DeviceData() == nullptr)
+        if (imageIndex >= static_cast<std::size_t>(shape.d[InputAxis::Batch]))
+        {
+            return Status::InvalidArgument;
+        }
+
+        float* const destination = input.DeviceData(imageIndex);
+        if (destination == nullptr)
         {
             return Status::ResourcePreparationFailed;
         }
@@ -363,7 +359,7 @@ namespace VisionInference::Detail
                 info.padTop,
                 m_targetWidth,
                 m_targetHeight,
-                static_cast<float*>(input.DeviceData()),
+                destination,
                 stream),
             "LaunchDetectionPreprocess"))
         {
@@ -380,11 +376,6 @@ namespace VisionInference::Detail
         TaskResult& taskResult,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         taskResult.Clear();
 
         const Status optionStatus = ValidateOptions(options);
@@ -403,14 +394,14 @@ namespace VisionInference::Detail
 
         const auto& output = outputs.front();
         const auto& shape = output.Shape();
-        const auto values = output.Host();
+        const auto values = output.Host(imageIndex);
 
         if (output.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 3 ||
-            shape.d[DetectionAxis::BatchIndex] != 1 ||
+            shape.d[DetectionAxis::BatchIndex] <= 0 ||
             shape.d[DetectionAxis::CandidateIndex] != static_cast<std::int64_t>(m_candidateCount) ||
             shape.d[DetectionAxis::FieldIndex] != DetectionColumn::Count ||
-            output.ElementCount() != m_outputElementCount ||
+            output.ElementsPerImage() != m_outputElementCount ||
             values.size() != m_outputElementCount)
         {
             return Status::InvalidArgument;
@@ -618,11 +609,6 @@ namespace VisionInference::Detail
         cudaStream_t stream,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         // 모델 설정 여부와 요청별 검출 옵션을 함께 검증한다.
         const Status optionStatus = ValidateOptions(options);
 
@@ -645,16 +631,22 @@ namespace VisionInference::Detail
         // Configure에서 확인한 모델 출력과 같은 텐서인지 검사한다.
         if (output.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 3 ||
-            shape.d[DetectionAxis::BatchIndex] != 1 ||
+            shape.d[DetectionAxis::BatchIndex] <= 0 ||
             shape.d[DetectionAxis::CandidateIndex] !=
             static_cast<std::int64_t>(m_candidateCount) ||
             shape.d[DetectionAxis::FieldIndex] != DetectionColumn::Count ||
-            output.ElementCount() != m_outputElementCount)
+            output.ElementsPerImage() != m_outputElementCount)
         {
             return Status::InvalidArgument;
         }
 
-        if (output.DeviceData() == nullptr)
+        if (imageIndex >= static_cast<std::size_t>(shape.d[DetectionAxis::BatchIndex]))
+        {
+            return Status::InvalidArgument;
+        }
+
+        float* const predictions = output.DeviceData(imageIndex);
+        if (predictions == nullptr)
         {
             return Status::ResourcePreparationFailed;
         }
@@ -675,7 +667,7 @@ namespace VisionInference::Detail
 
         if (!CheckCuda(
             LaunchDetectionPostprocess(
-                static_cast<float*>(output.DeviceData()),
+                predictions,
                 m_candidateCount,
                 sourceSize.width,
                 sourceSize.height,
