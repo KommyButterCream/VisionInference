@@ -90,8 +90,6 @@ namespace VisionInference::Detail
             // 최종 클래스 맵은 원본 이미지의 픽셀 수만큼 사용
             DeviceBuffer classMap;
 
-            // D2H 목적지다. stream 완료 전에는 읽거나 초기화하지 않는다.
-            std::int32_t hostError = 0;
         };
 
         [[nodiscard]] bool CalculateLetterbox(
@@ -103,6 +101,7 @@ namespace VisionInference::Detail
         [[nodiscard]] Status SelectCandidates(
             std::span<const TensorBuffer> outputs,
             const InferenceOptions& options,
+            std::size_t imageIndex,
             std::vector<std::size_t>& selected) const noexcept;
 
         // 후보 하나의 마스크 logit을 prototype 해상도로 계산한다.

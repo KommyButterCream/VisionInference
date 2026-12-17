@@ -268,11 +268,6 @@ namespace VisionInference::Detail
         std::span<TensorBuffer> inputs,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         if (m_targetWidth <= 0 ||
             m_targetHeight <= 0 ||
             m_maxPixels == 0)
@@ -313,11 +308,11 @@ namespace VisionInference::Detail
 
         auto& input = inputs.front();
         const auto& shape = input.Shape();
-        auto host = input.Host();
+        auto host = input.Host(imageIndex);
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[TensorAxis::Batch] != 1 ||
+            shape.d[TensorAxis::Batch] <= 0 ||
             shape.d[TensorAxis::Channels] != 3 ||
             shape.d[TensorAxis::Height] != m_targetHeight ||
             shape.d[TensorAxis::Width] != m_targetWidth)
@@ -336,12 +331,12 @@ namespace VisionInference::Detail
         // 한 채널이 차지하는 원소 수다.
         const std::size_t planeSize = targetWidth * targetHeight;
 
-        if (planeSize > maxSize / 3 || input.ElementCount() != planeSize * 3)
+        if (planeSize > maxSize / 3 || input.ElementsPerImage() != planeSize * 3)
         {
             return Status::InvalidArgument;
         }
 
-        if (host.size() != input.ElementCount())
+        if (host.size() != input.ElementsPerImage())
         {
             return Status::ResourcePreparationFailed;
         }
@@ -407,11 +402,6 @@ namespace VisionInference::Detail
         cudaStream_t stream,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         if (m_targetWidth <= 0 ||
             m_targetHeight <= 0 ||
             m_maxPixels == 0)
@@ -453,7 +443,7 @@ namespace VisionInference::Detail
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[TensorAxis::Batch] != 1 ||
+            shape.d[TensorAxis::Batch] <= 0 ||
             shape.d[TensorAxis::Channels] != 3 ||
             shape.d[TensorAxis::Height] != m_targetHeight ||
             shape.d[TensorAxis::Width] != m_targetWidth)
@@ -471,12 +461,18 @@ namespace VisionInference::Detail
 
         const std::size_t planeSize = targetWidth * targetHeight;
 
-        if (planeSize > maxSize / 3 || input.ElementCount() != planeSize * 3)
+        if (planeSize > maxSize / 3 || input.ElementsPerImage() != planeSize * 3)
         {
             return Status::InvalidArgument;
         }
 
-        if (input.DeviceData() == nullptr)
+        if (imageIndex >= static_cast<std::size_t>(shape.d[TensorAxis::Batch]))
+        {
+            return Status::InvalidArgument;
+        }
+
+        float* const destination = input.DeviceData(imageIndex);
+        if (destination == nullptr)
         {
             return Status::ResourcePreparationFailed;
         }
@@ -502,7 +498,7 @@ namespace VisionInference::Detail
                 info.padTop,
                 m_targetWidth,
                 m_targetHeight,
-                static_cast<float*>(input.DeviceData()),
+                destination,
                 stream),
             "LaunchDetectionPreprocess"))
         {
@@ -520,11 +516,6 @@ namespace VisionInference::Detail
         TaskResult& result,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         if (m_gpu)
         {
             // Download의 목적지 배열은 stream 동기화 후에만 읽는다.
@@ -538,7 +529,7 @@ namespace VisionInference::Detail
                 return optionStatus != Status::Ok ? optionStatus : regionStatus;
             }
             const std::size_t pixels = static_cast<std::size_t>(sourceSize.width) * sourceSize.height;
-            if (m_gpu->hostError != 0 || result.segmentation.size() != pixels)
+            if (result.segmentationError != 0 || result.segmentation.size() != pixels)
             {
                 result.Clear();
                 return Status::PostprocessFailed;
@@ -587,7 +578,7 @@ namespace VisionInference::Detail
 
         std::vector<std::size_t> selected;
 
-        const Status selectStatus = SelectCandidates(outputs, options, selected);
+        const Status selectStatus = SelectCandidates(outputs, options, imageIndex, selected);
 
         if (selectStatus != Status::Ok)
         {
@@ -601,8 +592,8 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        const auto predictions = outputs[m_predictionIndex].Host();
-        const auto prototypes = outputs[m_prototypeIndex].Host();
+        const auto predictions = outputs[m_predictionIndex].Host(imageIndex);
+        const auto prototypes = outputs[m_prototypeIndex].Host(imageIndex);
 
         const std::size_t rowSize = static_cast<std::size_t>(PredictionColumn::MaskBegin) + static_cast<std::size_t>(m_maskChannels);
 
@@ -738,11 +729,6 @@ namespace VisionInference::Detail
         cudaStream_t stream,
         std::size_t imageIndex) const noexcept
     {
-        if (imageIndex != 0)
-        {
-            return Status::UnsupportedOption;
-        }
-
         const Status optionStatus = ValidateOptions(options);
 
         if (optionStatus != Status::Ok)
@@ -786,7 +772,8 @@ namespace VisionInference::Detail
         // Configure에서 확인한 prediction 구조와 같은지 검사한다.
         if (prediction.DataType() != nvinfer1::DataType::kFLOAT ||
             predictionShape.nbDims != 3 ||
-            predictionShape.d[PredictionAxis::Batch] != 1 ||
+            predictionShape.d[PredictionAxis::Batch] <= 0 ||
+            imageIndex >= static_cast<std::size_t>(predictionShape.d[PredictionAxis::Batch]) ||
             predictionShape.d[PredictionAxis::Candidates] !=
             static_cast<std::int64_t>(m_candidateCount) ||
             predictionShape.d[PredictionAxis::Fields] != fieldCount)
@@ -794,10 +781,10 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        // Prototype은 [1, maskChannels, maskHeight, maskWidth]다.
+        // Prototype은 [N, maskChannels, maskHeight, maskWidth]다.
         if (prototype.DataType() != nvinfer1::DataType::kFLOAT ||
             prototypeShape.nbDims != 4 ||
-            prototypeShape.d[TensorAxis::Batch] != 1 ||
+            prototypeShape.d[TensorAxis::Batch] != predictionShape.d[PredictionAxis::Batch] ||
             prototypeShape.d[TensorAxis::Channels] != m_maskChannels ||
             prototypeShape.d[TensorAxis::Height] != m_maskHeight ||
             prototypeShape.d[TensorAxis::Width] != m_maskWidth)
@@ -806,8 +793,9 @@ namespace VisionInference::Detail
         }
 
         // GPU 경로는 아직 D2H하지 않은 device 출력을 직접 읽는다.
-        if (prediction.DeviceData() == nullptr ||
-            prototype.DeviceData() == nullptr)
+        const auto* predictions = prediction.DeviceData(imageIndex);
+        const auto* prototypes = prototype.DeviceData(imageIndex);
+        if (predictions == nullptr || prototypes == nullptr)
         {
             return Status::ResourcePreparationFailed;
         }
@@ -863,8 +851,6 @@ namespace VisionInference::Detail
             return Status::ResourcePreparationFailed;
         }
 
-        const auto* predictions = static_cast<const float*>(prediction.DeviceData());
-        const auto* prototypes = static_cast<const float*>(prototype.DeviceData());
         auto* candidates = static_cast<std::int32_t*>(m_gpu->candidates.Data());
         auto* selectedCount = static_cast<std::int32_t*>(m_gpu->candidateCount.Data());
         auto* error = static_cast<std::int32_t*>(m_gpu->error.Data());
@@ -903,7 +889,7 @@ namespace VisionInference::Detail
                 m_candidateCount,
                 rowSize,
                 prototypes,
-                prototype.ElementCount(),
+                prototype.ElementsPerImage(),
                 m_classCount,
                 error,
                 stream),
@@ -1090,13 +1076,13 @@ namespace VisionInference::Detail
         }
 
         // 정상 오류 상태를 내려받기 전에는 성공으로 판정하지 않는다.
-        m_gpu->hostError = 1;
+        result.segmentationError = 1;
 
         if (!CheckCuda(
             cudaMemcpyAsync(
-                &m_gpu->hostError,
+                &result.segmentationError,
                 m_gpu->error.Data(),
-                sizeof(m_gpu->hostError),
+                sizeof(result.segmentationError),
                 cudaMemcpyDeviceToHost,
                 stream),
             "segmentation error cudaMemcpyAsync"))
@@ -1190,6 +1176,7 @@ namespace VisionInference::Detail
     Status SegmentationTask::SelectCandidates(
         std::span<const TensorBuffer> outputs,
         const InferenceOptions& options,
+        std::size_t imageIndex,
         std::vector<std::size_t>& selected) const noexcept
     {
         selected.clear();
@@ -1220,7 +1207,8 @@ namespace VisionInference::Detail
         // Configure에서 확인한 prediction 구조와 일치하는지 검사한다.
         if (prediction.DataType() != nvinfer1::DataType::kFLOAT ||
             predictionShape.nbDims != 3 ||
-            predictionShape.d[PredictionAxis::Batch] != 1 ||
+            predictionShape.d[PredictionAxis::Batch] <= 0 ||
+            imageIndex >= static_cast<std::size_t>(predictionShape.d[PredictionAxis::Batch]) ||
             predictionShape.d[PredictionAxis::Candidates] !=
             static_cast<std::int64_t>(m_candidateCount) ||
             predictionShape.d[PredictionAxis::Fields] != fieldCount)
@@ -1228,10 +1216,10 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        // Prototype은 [1, maskChannels, maskHeight, maskWidth]다.
+        // Prototype은 [N, maskChannels, maskHeight, maskWidth]다.
         if (prototype.DataType() != nvinfer1::DataType::kFLOAT ||
             prototypeShape.nbDims != 4 ||
-            prototypeShape.d[TensorAxis::Batch] != 1 ||
+            prototypeShape.d[TensorAxis::Batch] != predictionShape.d[PredictionAxis::Batch] ||
             prototypeShape.d[TensorAxis::Channels] != m_maskChannels ||
             prototypeShape.d[TensorAxis::Height] != m_maskHeight ||
             prototypeShape.d[TensorAxis::Width] != m_maskWidth)
@@ -1239,14 +1227,14 @@ namespace VisionInference::Detail
             return Status::InvalidArgument;
         }
 
-        const auto predictions = prediction.Host();
-        const auto prototypes = prototype.Host();
+        const auto predictions = prediction.Host(imageIndex);
+        const auto prototypes = prototype.Host(imageIndex);
 
         // 원소 수는 TensorBuffer::SetInfo에서 shape를 기준으로 계산한다.
         if (predictions.empty() ||
             prototypes.empty() ||
-            predictions.size() != prediction.ElementCount() ||
-            prototypes.size() != prototype.ElementCount())
+            predictions.size() != prediction.ElementsPerImage() ||
+            prototypes.size() != prototype.ElementsPerImage())
         {
             return Status::ResourcePreparationFailed;
         }

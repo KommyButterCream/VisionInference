@@ -116,8 +116,12 @@ namespace VisionInference::Detail
 		std::vector<ImageEvents> imageEvents;
 		CudaEvent cpuInputReady;
 		CudaEvent inferenceFinished;
-		CudaEvent postprocessFinished;
-		CudaEvent outputReady;
+		struct OutputEvents
+		{
+			CudaEvent processed;
+			CudaEvent downloaded;
+		};
+		std::vector<OutputEvents> outputEvents;
 #endif
 
 		// GPU 전처리에 사용할 원본 BGR 이미지 저장소
@@ -402,12 +406,6 @@ namespace VisionInference::Detail
 			return optionStatus;
 		}
 
-		// 분할은 아직 단일 클래스 맵을 사용한다.
-		if (images.size() > 1 && std::holds_alternative<SegmentationOptions>(options))
-		{
-			return Status::UnsupportedOption;
-		}
-
 		for (auto& result : results)
 		{
 			result.Clear();
@@ -583,42 +581,47 @@ namespace VisionInference::Detail
 			return finishWithError(Status::ExecutionFailed);
 		}
 #endif
-		if (useGpuPostprocess)
+		// SEG는 클래스 맵을 재사용하기 전에 같은 스트림에 이미지별 복사를 예약한다.
+		// 나머지 경로는 모든 후처리가 끝난 뒤 출력 텐서 전체를 한 번에 복사한다.
+		const bool perImageDownload = useGpuPostprocess && std::holds_alternative<SegmentationOptions>(options);
+		for (std::size_t i = 0; i < images.size(); ++i)
 		{
-			for (std::size_t i = 0; i < images.size(); ++i)
+			if (useGpuPostprocess)
 			{
-				const Status gpuPostprocessStatus = m_task->PostprocessGpu(
+				const Status status = m_task->PostprocessGpu(
 					resources.outputs, images[i].size(), options, resources.stream.Get(), i);
-
-				if (gpuPostprocessStatus != Status::Ok)
+				if (status != Status::Ok)
 				{
-					return finishWithError(gpuPostprocessStatus);
+					return finishWithError(status);
 				}
 			}
+
+			if (!perImageDownload && i + 1 < images.size())
+			{
+				continue;
+			}
+
+			const std::size_t index = perImageDownload ? i : 0;
 #if VI_ENABLE_GPU_TIMING
-            if (timing != nullptr &&
-                !resources.postprocessFinished.Record(resources.stream.Get()))
-            {
-                return finishWithError(Status::ExecutionFailed);
-            }
+			auto& events = resources.outputEvents[index];
+			if (timing && useGpuPostprocess && !events.processed.Record(resources.stream.Get()))
+			{
+				return finishWithError(Status::ExecutionFailed);
+			}
+#endif
+			const Status status = m_task->Download(
+				resources.outputs, images[index].size(), results[index], resources.stream.Get());
+			if (status != Status::Ok)
+			{
+				return finishWithError(status);
+			}
+#if VI_ENABLE_GPU_TIMING
+			if (timing && !events.downloaded.Record(resources.stream.Get()))
+			{
+				return finishWithError(Status::ExecutionFailed);
+			}
 #endif
 		}
-
-		// CLS와 OBJ의 기본 Download는 전체 출력 텐서를 한 번에 복사한다.
-		const auto downloadStatus = m_task->Download(
-			resources.outputs, images.front().size(), results.front(), resources.stream.Get());
-		if (downloadStatus != Status::Ok)
-		{
-			return finishWithError(downloadStatus);
-		}
-
-#if VI_ENABLE_GPU_TIMING
-		if (timing != nullptr &&
-			!resources.outputReady.Record(resources.stream.Get()))
-		{
-			return finishWithError(Status::ExecutionFailed);
-		}
-#endif
 
 		if (!resources.stream.Synchronize())
 		{
@@ -663,19 +666,28 @@ namespace VisionInference::Detail
 				return finishWithError(Status::ExecutionFailed);
 			}
 
-            if (useGpuPostprocess &&
-                !resources.inferenceFinished.ElapsedMilliseconds(resources.postprocessFinished, measured.postprocessMs))
-            {
-                return finishWithError(Status::ExecutionFailed);
-            }
-
-            // CPU 후처리 경로에서는 추론 직후부터 출력 복사를 측정한다.
-            const CudaEvent& downloadStart = useGpuPostprocess
-                ? resources.postprocessFinished : resources.inferenceFinished;
-            if (!downloadStart.ElapsedMilliseconds(resources.outputReady, measured.deviceToHostMs))
-            {
-                return finishWithError(Status::ExecutionFailed);
-            }
+			const CudaEvent* start = &resources.inferenceFinished;
+			const std::size_t downloadCount = perImageDownload ? images.size() : 1;
+			for (std::size_t i = 0; i < downloadCount; ++i)
+			{
+				const auto& events = resources.outputEvents[i];
+				float elapsed = 0.0f;
+				if (useGpuPostprocess)
+				{
+					if (!start->ElapsedMilliseconds(events.processed, elapsed))
+					{
+						return finishWithError(Status::ExecutionFailed);
+					}
+					measured.postprocessMs += elapsed;
+					start = &events.processed;
+				}
+				if (!start->ElapsedMilliseconds(events.downloaded, elapsed))
+				{
+					return finishWithError(Status::ExecutionFailed);
+				}
+				measured.deviceToHostMs += elapsed;
+				start = &events.downloaded;
+			}
 
 			measured.valid = true;
 		}
@@ -1158,11 +1170,20 @@ namespace VisionInference::Detail
 			}
 		}
 
+		const bool gpuPostprocess = resources.postprocessBackend == ProcessingBackend::Cuda;
+		resources.outputEvents = std::vector<TensorRTResources::OutputEvents>(gpuPostprocess ? resources.maxBatchSize : 1);
+		for (auto& events : resources.outputEvents)
+		{
+			if (!events.downloaded.Create(resources.deviceId) ||
+				(gpuPostprocess && !events.processed.Create(resources.deviceId)))
+			{
+				return Status::ResourcePreparationFailed;
+			}
+		}
+
 		if (!resources.transferStart.Create(resources.deviceId) ||
 			!resources.cpuInputReady.Create(resources.deviceId) ||
-			!resources.inferenceFinished.Create(resources.deviceId) ||
-            !resources.postprocessFinished.Create(resources.deviceId) ||
-			!resources.outputReady.Create(resources.deviceId))
+			!resources.inferenceFinished.Create(resources.deviceId))
 		{
 			return Status::ResourcePreparationFailed;
 		}

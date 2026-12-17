@@ -57,6 +57,8 @@ namespace VisionInference
 
             // Segmentation
             std::vector<std::uint8_t> segmentation;
+            // GPU 오류도 클래스 맵과 함께 이미지별로 내려받는다.
+            std::int32_t segmentationError = 0;
             std::int32_t segmentationWidth = 0;
             std::int32_t segmentationHeight = 0;
 
@@ -66,6 +68,7 @@ namespace VisionInference
                 detection.clear();
 
                 segmentation.clear();
+                segmentationError = 0;
                 segmentationWidth = 0;
                 segmentationHeight = 0;
             }
