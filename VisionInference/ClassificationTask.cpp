@@ -148,7 +148,10 @@ namespace VisionInference::Detail
         return true;
     }
 
-    Status ClassificationTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs) const noexcept
+    Status ClassificationTask::Preprocess(
+        const cv::Mat& image,
+        std::span<TensorBuffer> inputs,
+        std::size_t imageIndex) const noexcept
     {
         if (m_targetSize <= 0 || m_inputElementCount == 0)
         {
@@ -175,12 +178,18 @@ namespace VisionInference::Detail
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Batch] <= 0 ||
             shape.d[InputAxis::Channels] != 3 ||
             shape.d[InputAxis::Height] != m_targetSize ||
             shape.d[InputAxis::Width] != m_targetSize ||
-            input.ElementCount() != m_inputElementCount ||
-            input.Host().size() != m_inputElementCount)
+            input.ElementsPerImage() != m_inputElementCount)
+        {
+            return Status::InvalidArgument;
+        }
+
+        // 한 장의 RGB 평면만 기록하도록 쓰기 범위를 제한한다.
+        auto host = input.Host(imageIndex);
+        if (host.size() != m_inputElementCount)
         {
             return Status::InvalidArgument;
         }
@@ -203,7 +212,6 @@ namespace VisionInference::Detail
                 cv::Rect(cropOrigin.x, cropOrigin.y, m_targetSize, m_targetSize));
 
             const std::size_t planeSize = m_inputElementCount / 3;
-            auto host = input.Host();
 
             float* const red = host.data();
             float* const green = red + planeSize;
@@ -244,7 +252,8 @@ namespace VisionInference::Detail
         int sourceWidth,
         int sourceHeight,
         std::span<TensorBuffer> inputs,
-        cudaStream_t stream) const noexcept
+        cudaStream_t stream,
+        std::size_t imageIndex) const noexcept
     {
         if (m_targetSize <= 0 || m_inputElementCount == 0)
         {
@@ -265,16 +274,23 @@ namespace VisionInference::Detail
 
         if (input.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 4 ||
-            shape.d[InputAxis::Batch] != 1 ||
+            shape.d[InputAxis::Batch] <= 0 ||
             shape.d[InputAxis::Channels] != 3 ||
             shape.d[InputAxis::Height] != m_targetSize ||
             shape.d[InputAxis::Width] != m_targetSize ||
-            input.ElementCount() != m_inputElementCount)
+            input.ElementsPerImage() != m_inputElementCount)
         {
             return Status::InvalidArgument;
         }
 
-        if (input.DeviceData() == nullptr)
+        if (imageIndex >= static_cast<std::size_t>(shape.d[InputAxis::Batch]))
+        {
+            return Status::InvalidArgument;
+        }
+
+        // 커널은 전달받은 시작 주소부터 한 장만 처리한다.
+        float* const destination = input.DeviceData(imageIndex);
+        if (destination == nullptr)
         {
             return Status::ResourcePreparationFailed;
         }
@@ -303,7 +319,7 @@ namespace VisionInference::Detail
                 cropOrigin.x,
                 cropOrigin.y,
                 m_targetSize,
-                static_cast<float*>(input.DeviceData()),
+                destination,
                 stream),
             "LaunchClassificationPreprocess"))
         {
@@ -344,7 +360,8 @@ namespace VisionInference::Detail
         std::span<const TensorBuffer> outputs,
         cv::Size sourceSize,
         const InferenceOptions& options,
-        TaskResult& taskResult) const noexcept
+        TaskResult& taskResult,
+        std::size_t imageIndex) const noexcept
     {
         taskResult.Clear();
 
@@ -372,15 +389,19 @@ namespace VisionInference::Detail
 
         if (output.DataType() != nvinfer1::DataType::kFLOAT ||
             shape.nbDims != 2 ||
-            shape.d[ClassificationAxis::BatchIndex] != 1 ||
+            shape.d[ClassificationAxis::BatchIndex] <= 0 ||
             shape.d[ClassificationAxis::ClassIndex] != static_cast<std::int64_t>(m_classCount) ||
-            output.ElementCount() != m_classCount ||
-            output.Host().size() != m_classCount)
+            output.ElementsPerImage() != m_classCount)
         {
             return Status::InvalidArgument;
         }
 
-        const auto scores = output.Host();
+        // 이미지별 점수 범위를 사용하면 인덱스가 그대로 클래스 ID가 된다.
+        const auto scores = output.Host(imageIndex);
+        if (scores.size() != m_classCount)
+        {
+            return Status::InvalidArgument;
+        }
 
         for (const float score : scores)
         {

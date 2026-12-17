@@ -208,6 +208,36 @@ namespace VisionInference::Detail
             return { m_host.data(), m_elementCount };
         }
 
+        // 현재 Batch에서 지정한 이미지 한 장의 Host 영역을 반환한다.
+        [[nodiscard]] std::span<float> Host(std::size_t imageIndex) noexcept
+        {
+            auto host = Host();
+
+            if (m_elementsPerImage == 0 || imageIndex >= host.size() / m_elementsPerImage)
+            {
+                return {};
+            }
+
+            const std::size_t offset = imageIndex * m_elementsPerImage;
+
+            return host.subspan(offset, m_elementsPerImage);
+        }
+
+        // 현재 Batch에서 지정한 이미지 한 장의 Host 영역을 반환한다.
+        [[nodiscard]] std::span<const float> Host(std::size_t imageIndex) const noexcept
+        {
+            auto host = Host();
+
+            if (m_elementsPerImage == 0 || imageIndex >= host.size() / m_elementsPerImage)
+            {
+                return {};
+            }
+
+            const std::size_t offset = imageIndex * m_elementsPerImage;
+
+            return host.subspan(offset, m_elementsPerImage);
+        }
+
         [[nodiscard]] void* DeviceData() noexcept
         {
             return m_device.Data();
@@ -216,6 +246,40 @@ namespace VisionInference::Detail
         [[nodiscard]] const void* DeviceData() const noexcept
         {
             return m_device.Data();
+        }
+
+        // 현재 Batch에서 지정한 이미지의 GPU 시작 주소를 반환한다.
+        [[nodiscard]] float* DeviceData(std::size_t imageIndex) noexcept
+        {
+            auto* device = static_cast<float*>(DeviceData());
+
+            if (device == nullptr ||
+                m_elementsPerImage == 0 ||
+                imageIndex >= m_elementCount / m_elementsPerImage)
+            {
+                return nullptr;
+            }
+
+            const std::size_t offset = imageIndex * m_elementsPerImage;
+
+            return device + offset;
+        }
+
+        // 현재 Batch에서 지정한 이미지의 GPU 시작 주소를 반환한다.
+        [[nodiscard]] const float* DeviceData(std::size_t imageIndex) const noexcept
+        {
+            const auto* device = static_cast<const float*>(DeviceData());
+
+            if (device == nullptr ||
+                m_elementsPerImage == 0 ||
+                imageIndex >= m_elementCount / m_elementsPerImage)
+            {
+                return nullptr;
+            }
+
+            const std::size_t offset = imageIndex * m_elementsPerImage;
+
+            return device + offset;
         }
 
     private:

@@ -30,7 +30,8 @@ namespace VisionInference::Detail
 
         [[nodiscard]] Status Preprocess(
             const cv::Mat& image,
-            std::span<TensorBuffer> inputs) const noexcept override;
+            std::span<TensorBuffer> inputs,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status PreprocessGpu(
             const unsigned char* source,
@@ -38,21 +39,24 @@ namespace VisionInference::Detail
             int sourceWidth,
             int sourceHeight,
             std::span<TensorBuffer> inputs,
-            cudaStream_t stream) const noexcept override;
+            cudaStream_t stream,
+            std::size_t imageIndex) const noexcept override;
 
         // CPU 기준 구현: 두 출력으로부터 원본 크기의 클래스 맵을 만든다.
         [[nodiscard]] Status Postprocess(
             std::span<const TensorBuffer> outputs,
             cv::Size sourceSize,
             const InferenceOptions& options,
-            TaskResult& result) const noexcept override;
+            TaskResult& result,
+            std::size_t imageIndex) const noexcept override;
 
         // 같은 stream에 GPU 후처리를 등록하며 완료 대기는 호출자가 담당한다.
         [[nodiscard]] Status PostprocessGpu(
             std::span<TensorBuffer> outputs,
             cv::Size sourceSize,
             const InferenceOptions& options,
-            cudaStream_t stream) const noexcept override;
+            cudaStream_t stream,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status Download(
             std::span<TensorBuffer> outputs,

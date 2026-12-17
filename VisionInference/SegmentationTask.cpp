@@ -263,8 +263,16 @@ namespace VisionInference::Detail
         return Status::Ok;
     }
 
-    Status SegmentationTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs) const noexcept
+    Status SegmentationTask::Preprocess(
+        const cv::Mat& image,
+        std::span<TensorBuffer> inputs,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         if (m_targetWidth <= 0 ||
             m_targetHeight <= 0 ||
             m_maxPixels == 0)
@@ -396,8 +404,14 @@ namespace VisionInference::Detail
         int sourceWidth,
         int sourceHeight,
         std::span<TensorBuffer> inputs,
-        cudaStream_t stream) const noexcept
+        cudaStream_t stream,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         if (m_targetWidth <= 0 ||
             m_targetHeight <= 0 ||
             m_maxPixels == 0)
@@ -503,8 +517,14 @@ namespace VisionInference::Detail
         std::span<const TensorBuffer> outputs,
         cv::Size sourceSize,
         const InferenceOptions& options,
-        TaskResult& result) const noexcept
+        TaskResult& result,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         if (m_gpu)
         {
             // Download의 목적지 배열은 stream 동기화 후에만 읽는다.
@@ -715,8 +735,14 @@ namespace VisionInference::Detail
         std::span<TensorBuffer> outputs,
         cv::Size sourceSize,
         const InferenceOptions& options,
-        cudaStream_t stream) const noexcept
+        cudaStream_t stream,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         const Status optionStatus = ValidateOptions(options);
 
         if (optionStatus != Status::Ok)

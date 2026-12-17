@@ -23,7 +23,8 @@ namespace VisionInference::Detail
 
         [[nodiscard]] Status Preprocess(
             const cv::Mat& image,
-            std::span<TensorBuffer> inputs) const noexcept override;
+            std::span<TensorBuffer> inputs,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status PreprocessGpu(
             const unsigned char* source,
@@ -31,19 +32,22 @@ namespace VisionInference::Detail
             int sourceWidth,
             int sourceHeight,
             std::span<TensorBuffer> inputs,
-            cudaStream_t stream) const noexcept override;
+            cudaStream_t stream,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status Postprocess(
             std::span<const TensorBuffer> outputs,
             cv::Size sourceSize,
             const InferenceOptions& options,
-            TaskResult& result) const noexcept override;
+            TaskResult& result,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status PostprocessGpu(
             std::span<TensorBuffer> outputs,
             cv::Size sourceSize,
             const InferenceOptions& options,
-            cudaStream_t stream) const noexcept override;
+            cudaStream_t stream,
+            std::size_t imageIndex) const noexcept override;
 
     private:
         struct LetterboxInfo

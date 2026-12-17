@@ -386,7 +386,7 @@ namespace VisionInference::Detail
 
 		if (!useGpuPreprocess)
 		{
-			const Status preprocessStatus = m_task->Preprocess(image, resources.inputs);
+			const Status preprocessStatus = m_task->Preprocess(image, resources.inputs, 0);
 
 			if (preprocessStatus != Status::Ok)
 			{
@@ -439,7 +439,8 @@ namespace VisionInference::Detail
 				image.cols,
 				image.rows,
 				resources.inputs,
-				resources.stream.Get());
+				resources.stream.Get(),
+				0);
 
 			if (preprocessStatus != Status::Ok)
 			{
@@ -530,7 +531,8 @@ namespace VisionInference::Detail
 				resources.outputs,
 				image.size(),
 				options,
-				resources.stream.Get());
+				resources.stream.Get(),
+				0);
 
 			if (gpuPostprocessStatus != Status::Ok)
 			{
@@ -628,7 +630,12 @@ namespace VisionInference::Detail
 		}
 #endif
 
-		const Status postprocessStatus = m_task->Postprocess(resources.outputs, image.size(), options, result);
+		const Status postprocessStatus = m_task->Postprocess(
+			resources.outputs,
+			image.size(),
+			options,
+			result,
+			0);
 
 		if (postprocessStatus != Status::Ok)
 		{

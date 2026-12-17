@@ -23,7 +23,8 @@ namespace VisionInference::Detail
 
         [[nodiscard]] Status Preprocess(
             const cv::Mat& image,
-            std::span<TensorBuffer> inputs) const noexcept override;
+            std::span<TensorBuffer> inputs,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status PreprocessGpu(
             const unsigned char* source,
@@ -31,7 +32,8 @@ namespace VisionInference::Detail
             int sourceWidth,
             int sourceHeight,
             std::span<TensorBuffer> inputs,
-            cudaStream_t stream) const noexcept override;
+            cudaStream_t stream,
+            std::size_t imageIndex) const noexcept override;
 
         [[nodiscard]] Status ValidateOptions(
             const InferenceOptions& options) const noexcept override;
@@ -40,7 +42,8 @@ namespace VisionInference::Detail
             std::span<const TensorBuffer> outputs,
             cv::Size sourceSize,
             const InferenceOptions& options,
-            TaskResult& taskResult) const noexcept override;
+            TaskResult& taskResult,
+            std::size_t imageIndex) const noexcept override;
 
     private:
         // CPU, GPU가 같은 resize 크기와 crop 좌표를 사용

@@ -164,8 +164,16 @@ namespace VisionInference::Detail
         return Status::Ok;
     }
 
-    Status DetectionTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs) const noexcept
+    Status DetectionTask::Preprocess(
+        const cv::Mat& image,
+        std::span<TensorBuffer> inputs,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         if (m_targetWidth <= 0 ||
             m_targetHeight <= 0 ||
             m_inputElementCount == 0)
@@ -280,8 +288,14 @@ namespace VisionInference::Detail
         int sourceWidth,
         int sourceHeight,
         std::span<TensorBuffer> inputs,
-        cudaStream_t stream) const noexcept
+        cudaStream_t stream,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         if (m_targetWidth <= 0 || m_targetHeight <= 0 || m_inputElementCount == 0)
         {
             return Status::ModelNotOpen;
@@ -363,8 +377,14 @@ namespace VisionInference::Detail
         std::span<const TensorBuffer> outputs,
         cv::Size sourceSize,
         const InferenceOptions& options,
-        TaskResult& taskResult) const noexcept
+        TaskResult& taskResult,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         taskResult.Clear();
 
         const Status optionStatus = ValidateOptions(options);
@@ -595,8 +615,14 @@ namespace VisionInference::Detail
         std::span<TensorBuffer> outputs,
         cv::Size sourceSize,
         const InferenceOptions& options,
-        cudaStream_t stream) const noexcept
+        cudaStream_t stream,
+        std::size_t imageIndex) const noexcept
     {
+        if (imageIndex != 0)
+        {
+            return Status::UnsupportedOption;
+        }
+
         // 모델 설정 여부와 요청별 검출 옵션을 함께 검증한다.
         const Status optionStatus = ValidateOptions(options);
 
