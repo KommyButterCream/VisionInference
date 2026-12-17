@@ -59,7 +59,7 @@ namespace VisionInference::Detail
 
         [[nodiscard]] std::size_t ResultCapacity() const noexcept;
 
-        [[nodiscard]] Status ValidateOptions(const InferenceOptions& options) const noexcept;
+        [[nodiscard]] Status ValidateRequest(std::size_t batchSize, const InferenceOptions& options) const noexcept;
 
     private:
         Status PrepareEngine(

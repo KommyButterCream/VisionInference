@@ -95,7 +95,8 @@ namespace VisionInference::Detail
 		std::int32_t deviceId = -1;
 
 		bool executionFailed = false;
-		bool dynamicBatch = false;
+		bool dynamicBatch = false; // 엔진 입력의 첫 차원이 동적인지 여부
+		BatchMode batchMode = BatchMode::Dynamic;
 		std::size_t maxBatchSize = 1;     // 세션이 허용하는 이미지 수 상한
 		std::size_t currentBatchSize = 1; // Context와 텐서에 적용된 이미지 수
 
@@ -200,7 +201,8 @@ namespace VisionInference::Detail
 			return Status::UnsupportedModel;
 		}
 
-		if ((options.preprocessBackend != ProcessingBackend::Cpu &&
+		if ((options.batchMode != BatchMode::Dynamic && options.batchMode != BatchMode::Fixed) ||
+			(options.preprocessBackend != ProcessingBackend::Cpu &&
 			options.preprocessBackend != ProcessingBackend::Cuda) ||
 			(options.postprocessBackend != ProcessingBackend::Cpu &&
             options.postprocessBackend != ProcessingBackend::Cuda))
@@ -222,6 +224,7 @@ namespace VisionInference::Detail
 			resources->postprocessBackend = options.postprocessBackend;
 			resources->useCudaGraph = options.useCudaGraph;
 			resources->maxBatchSize = options.maxBatchSize;
+			resources->batchMode = options.batchMode;
 
 			std::unique_ptr<InferenceInterface> task;
 
@@ -271,16 +274,15 @@ namespace VisionInference::Detail
 				return status;
 			}
 
-			// 최대 출력도 할당 범위에 맞는지 확인한 후 단일 이미지 상태로 복원한다.
+			// 고정 모드는 최대 크기로 설정한 Context를 그대로 워밍업하고 캡처한다.
 			if (resources->maxBatchSize > 1)
 			{
 				status = SetBatchSize(*resources, resources->maxBatchSize);
-				if (status != Status::Ok)
+				if (status == Status::Ok && resources->batchMode == BatchMode::Dynamic)
 				{
-					return status;
+					status = SetBatchSize(*resources, 1);
 				}
 
-				status = SetBatchSize(*resources, 1);
 				if (status != Status::Ok)
 				{
 					return status;
@@ -399,7 +401,7 @@ namespace VisionInference::Detail
 			return Status::ExecutionFailed;
 		}
 
-		const Status optionStatus = ValidateOptions(options);
+		const Status optionStatus = ValidateRequest(images.size(), options);
 
 		if (optionStatus != Status::Ok)
 		{
@@ -724,11 +726,18 @@ namespace VisionInference::Detail
 		return m_task->ResultCapacity();
 	}
 
-	Status InferenceInstance::ValidateOptions(const InferenceOptions& options) const noexcept
+	Status InferenceInstance::ValidateRequest(std::size_t batchSize, const InferenceOptions& options) const noexcept
 	{
 		if (!IsOpen())
 		{
 			return Status::ModelNotOpen;
+		}
+
+		// 접수 스레드에서는 Worker가 변경하는 currentBatchSize를 읽지 않는다.
+		if (batchSize == 0 || batchSize > m_resources->maxBatchSize ||
+			(m_resources->batchMode == BatchMode::Fixed && batchSize != m_resources->maxBatchSize))
+		{
+			return Status::InvalidArgument;
 		}
 
 		return m_task->ValidateOptions(options);
@@ -922,7 +931,7 @@ namespace VisionInference::Detail
 
 		// 하나의 Graph를 서로 다른 실행 크기에 재사용할 수 없다.
 		if (std::cmp_greater(resources.maxBatchSize, maxShape.d[0]) ||
-			(resources.maxBatchSize > 1 && resources.useCudaGraph))
+			(resources.batchMode == BatchMode::Dynamic && resources.maxBatchSize > 1 && resources.useCudaGraph))
 		{
 			return Status::UnsupportedOption;
 		}

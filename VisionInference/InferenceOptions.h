@@ -42,8 +42,11 @@ namespace VisionInference
 		// 0이면 모델 정보와 요청 슬롯 개수로 계산
 		std::size_t resultBufferBudgetBytes = 0;
 
-		// 한 요청에 포함할 수 있는 최대 이미지 수
+		// Dynamic은 1~maxBatchSize, Fixed는 정확히 maxBatchSize장만 접수한다.
 		std::size_t maxBatchSize = 1;
+
+		// CUDA Graph는 실행 크기가 하나일 때만 사용할 수 있다.
+		BatchMode batchMode = BatchMode::Dynamic;
 	};
 
 	struct ClassificationOptions

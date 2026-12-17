@@ -42,6 +42,12 @@ namespace VisionInference
         Segmentation
     };
 
+    enum class BatchMode
+    {
+        Dynamic,
+        Fixed
+    };
+
     enum class ProcessingBackend
     {
         Cpu,

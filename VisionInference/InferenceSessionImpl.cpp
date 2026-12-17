@@ -195,7 +195,7 @@ namespace VisionInference::Detail
                     return token;
                 }
 
-                const Status optionStatus = m_instance.ValidateOptions(options);
+                const Status optionStatus = m_instance.ValidateRequest(images.size(), options);
 
                 if (optionStatus != Status::Ok)
                 {
