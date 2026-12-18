@@ -55,7 +55,8 @@ namespace VisionInference::Detail
             std::span<const cv::Mat> images,
             const InferenceOptions& options,
             std::span<TaskResult> results,
-            GpuTiming* timing = nullptr) noexcept;
+            GpuTiming* timing = nullptr,
+            std::span<const cv::Mat> nextImages = {}) noexcept;
 
         [[nodiscard]] std::size_t ResultCapacity() const noexcept;
 

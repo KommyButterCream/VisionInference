@@ -47,7 +47,8 @@ namespace VisionInference
 
 		// CUDA Graph는 실행 크기가 하나일 때만 사용할 수 있다.
 		BatchMode batchMode = BatchMode::Dynamic;
-		// OverlapUpload는 GPU 전처리 전용이며 현재는 입력 스트림만 준비한다.
+
+		// OverlapUpload는 GPU 전처리에서 다음 요청의 원본 복사를 미리 등록한다.
 		PipelineMode pipelineMode = PipelineMode::Sequential;
 	};
 

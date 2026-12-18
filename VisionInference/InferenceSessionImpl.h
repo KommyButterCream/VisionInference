@@ -45,7 +45,7 @@ namespace VisionInference::Detail
     private:
         [[nodiscard]] Status CloseLocked() noexcept;
 
-        void WorkerLoop() noexcept;
+        void WorkerLoop(bool overlapUpload) noexcept;
 
         // Open과 Close의 전체 절차를 보호한다.
         std::mutex m_lifecycleMutex;

@@ -50,8 +50,9 @@ namespace VisionInference::Detail
             }
         }
 
-        const std::size_t requestCapacity =
-            options.requestCapacity == 0 ? options.maxPendingRequests : options.requestCapacity;
+        const std::size_t requestCapacity = options.requestCapacity == 0 
+            ? options.maxPendingRequests 
+            : options.requestCapacity;
 
         if (requestCapacity < options.maxPendingRequests)
         {
@@ -106,7 +107,7 @@ namespace VisionInference::Detail
                 m_pending = 0;
                 m_stopping = false;
 
-                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this);
+                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this, options.pipelineMode == PipelineMode::OverlapUpload);
 
                 m_accepting = true;
             }
@@ -266,46 +267,70 @@ namespace VisionInference::Detail
         return token;
     }
 
-    void InferenceSessionImpl::WorkerLoop() noexcept
+    void InferenceSessionImpl::WorkerLoop(bool overlapUpload) noexcept
     {
+        // 큐 잠금 안에서만 호출한다. pending은 실제 완료 시점까지 유지한다.
+        const auto dequeue = [this]() noexcept
+        {
+            auto item = std::move(m_queue[m_head]);
+            if (++m_head == m_queue.size())
+            {
+                m_head = 0;
+            }
+            --m_queued;
+            return item;
+        };
+
+        // 선행 업로드를 위해 확보한 다음 요청
+        std::shared_ptr<InferenceRequest> next;
         for (;;)
         {
+            // 현재 추론을 수행하는 요청
             std::shared_ptr<InferenceRequest> request;
 
             {
                 std::unique_lock queueLock(m_queueMutex);
           
-                // 요청이 들어오거나 종료가 시작될 때까지 기다린다.
-                m_workAvailable.wait(
-                    queueLock,
-                    [this]
+                if (next)
+                {
+                    // 확보된 것이 있으면 그것부터 처리한다.
+                    // 종료 중에도 이미 확보한 요청부터 처리한다.
+                    request = std::move(next);
+                }
+                else
+                {
+                    m_workAvailable.wait(
+                        queueLock,
+                        [this] 
+                        { 
+                            return m_stopping || m_queued > 0; 
+                        });
+
+                    if (m_queued == 0)
                     {
-                        return m_stopping || m_queued > 0;
-                    });
-                
-                // 종료 중이어도 이미 접수된 요청은 모두 처리
-                if (m_stopping && m_queued == 0)
-                {
-                    return;
+                        return;
+                    }
+
+                    request = dequeue();
                 }
 
-                request = std::move(m_queue[m_head]);
-
-                ++m_head;
-
-                if (m_head == m_queue.size())
+                // 다음 요청이 도착할 때까지 현재 추론을 지연시키지 않는다.
+                if (overlapUpload && m_queued > 0)
                 {
-                    m_head = 0;
+                    // Queued Request 가 있으면 next 에 미리 준비해둔다.
+                    next = dequeue();
                 }
-
-                --m_queued;
             }
 
             // 슬롯의 예약 공간 중 실제 접수된 범위만 전달한다.
             const auto images = std::span<const cv::Mat>{ request->images }.first(request->batchSize);
             const auto results = std::span<TaskResult>{ request->results }.first(request->batchSize);
 
-            const Status status = m_instance.Inference(images, request->options, results);
+            const auto nextImages = next
+                ? std::span<const cv::Mat>{ next->images }.first(next->batchSize)
+                : std::span<const cv::Mat>{};
+
+            const Status status = m_instance.Inference(images, request->options, results, nullptr, nextImages);
 
             if (status != Status::Ok)
             {

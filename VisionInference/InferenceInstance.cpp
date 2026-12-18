@@ -151,6 +151,7 @@ namespace VisionInference::Detail
 			bool consumedRecorded = false; // 이전 전처리 완료 이벤트 등록 여부
 		};
 		SourceSlot sources[2];	// 2개의 Input Source Slot 사용하여 더블버퍼링
+		std::span<const cv::Mat> prefetched; // Worker가 보관하는 다음 요청에서 이미 GPU 복사를 등록한 이미지 범위
 		std::size_t nextSource = 0;	// 다음에 사용할 버퍼 인덱스
 
 		cudaStream_t UploadStream() const noexcept
@@ -416,16 +417,12 @@ namespace VisionInference::Detail
 		std::span<const cv::Mat> images,
 		const InferenceOptions& options,
 		std::span<TaskResult> results,
-		GpuTiming* timing) noexcept
+		GpuTiming* timing,
+		std::span<const cv::Mat> nextImages) noexcept
 	{
 		if (timing != nullptr)
 		{
 			*timing = {};
-		}
-
-		if (images.empty() || images.size() != results.size())
-		{
-			return Status::InvalidArgument;
 		}
 
 		if (!IsOpen())
@@ -435,16 +432,40 @@ namespace VisionInference::Detail
 
 		auto& resources = *m_resources;
 
+		// 오류가 발생해도 앞서 등록한 작업이 원본과 결과 버퍼를 다 쓸 때까지 기다린다.
+		const auto finishWithError = [&resources](Status status) noexcept
+		{
+			if (!resources.SynchronizeStreams() || status == Status::ExecutionFailed)
+			{
+				resources.executionFailed = true;
+				return Status::ExecutionFailed;
+			}
+			return status;
+		};
+
+		// 정상 경로에서는 전처리 스트림의 uploaded.Wait()가 복사 완료를 보장한다.
+		const auto prefetched = resources.prefetched;
+		resources.prefetched = {};
+		if (!prefetched.empty() && (prefetched.data() != images.data() || prefetched.size() > images.size()))
+		{
+			return finishWithError(Status::InvalidArgument);
+		}
+
+		if (images.empty() || images.size() != results.size())
+		{
+			return finishWithError(Status::InvalidArgument);
+		}
+
 		if (resources.executionFailed)
 		{
-			return Status::ExecutionFailed;
+			return finishWithError(Status::ExecutionFailed);
 		}
 
 		const Status optionStatus = ValidateRequest(images.size(), options);
 
 		if (optionStatus != Status::Ok)
 		{
-			return optionStatus;
+			return finishWithError(optionStatus);
 		}
 
 		for (auto& result : results)
@@ -455,13 +476,13 @@ namespace VisionInference::Detail
 		if (!CheckCuda(cudaSetDevice(resources.deviceId), "cudaSetDevice during inference"))
 		{
 			resources.executionFailed = true;
-			return Status::ExecutionFailed;
+			return finishWithError(Status::ExecutionFailed);
 		}
 
 		const Status batchStatus = SetBatchSize(resources, images.size());
 		if (batchStatus != Status::Ok)
 		{
-			return batchStatus;
+			return finishWithError(batchStatus);
 		}
 
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
@@ -476,13 +497,13 @@ namespace VisionInference::Detail
 				const auto status = m_task->Preprocess(images[i], resources.inputs, i);
 				if (status != Status::Ok)
 				{
-					return status;
+					return finishWithError(status);
 				}
 			}
 		}
 		else
 		{
-			// 이전 요청은 이미 완료됐다. 이번 요청에서 각 슬롯에 필요한 최대 용량을 먼저 확보한다.
+			// 선행 복사 시 같은 슬롯을 쓸 나머지 이미지의 용량까지 확인해 두었다.
 			std::size_t requiredBytes[2]{};
 			for (std::size_t i = 0; i < images.size(); ++i)
 			{
@@ -490,7 +511,7 @@ namespace VisionInference::Detail
 				const auto bytes = SourceImageBytes(images[i]);
 				if (bytes == 0)
 				{
-					return Status::InvalidArgument;
+					return finishWithError(Status::InvalidArgument);
 				}
 
 				const auto index = (resources.nextSource + i) % slotCount;
@@ -502,25 +523,13 @@ namespace VisionInference::Detail
 				// 용량이 부족한 경우에만 Device Buffer 재할당
 				if (requiredBytes[i] && !resources.sources[i].image.EnsureCapacity(requiredBytes[i], resources.deviceId))
 				{
-					return Status::ResourcePreparationFailed;
+					return finishWithError(Status::ResourcePreparationFailed);
 				}
 			}
 		}
 
-		// 오류가 발생해도 앞서 등록한 작업이 원본과 결과 버퍼를 다 쓸 때까지 기다린다.
-		const auto finishWithError = [&resources](Status status) noexcept
-		{
-			if (!resources.SynchronizeStreams() || status == Status::ExecutionFailed)
-			{
-				resources.executionFailed = true;
-				return Status::ExecutionFailed;
-			}
-			return status;
-		};
-
 #if VI_ENABLE_GPU_TIMING
-		if (timing != nullptr &&
-			!resources.transferStart.Record(resources.stream.Get()))
+		if (timing != nullptr && !resources.transferStart.Record(resources.stream.Get()))
 		{
 			return finishWithError(Status::ExecutionFailed);
 		}
@@ -531,10 +540,13 @@ namespace VisionInference::Detail
 			for (std::size_t i = 0; i < images.size(); ++i)
 			{
 				const auto index = resources.nextSource;
-				const auto upload = UploadSourceImage(images[i], index, i, timing != nullptr);
-				if (upload != Status::Ok)
+				if (i >= prefetched.size() || timing != nullptr)
 				{
-					return finishWithError(upload);
+					const auto upload = UploadSourceImage(images[i], index, i, timing != nullptr);
+					if (upload != Status::Ok)
+					{
+						return finishWithError(upload);
+					}
 				}
 
 				const auto preprocess = PreprocessUploadedImage(index, i, timing != nullptr);
@@ -613,6 +625,40 @@ namespace VisionInference::Detail
 			return finishWithError(Status::ExecutionFailed);
 		}
 #endif
+		// 현재 추론을 등록한 뒤 남는 원본 슬롯에 다음 요청을 미리 복사한다.
+		// 측정 이벤트는 현재 요청 전용이므로 선행 복사에는 사용하지 않는다.
+		if (overlap && !timing && nextImages.size() <= resources.maxBatchSize)
+		{
+			for (std::size_t i = 0; i < slotCount && i < nextImages.size(); ++i)
+			{
+				const auto index = (resources.nextSource + i) % slotCount;
+				const auto capacity = resources.sources[index].image.SizeBytes();
+				bool fits = true;
+				for (auto j = i; j < nextImages.size(); j += slotCount)
+				{
+					const auto bytes = SourceImageBytes(nextImages[j]);
+					if (bytes == 0 || bytes > capacity)
+					{
+						fits = false;
+						break;
+					}
+				}
+
+				// 추론 중에는 재할당하지 않는다. 남은 이미지는 다음 요청에서 처리한다.
+				if (!fits)
+				{
+					break;
+				}
+
+				const auto status = UploadSourceImage(nextImages[i], index, i, false);
+				if (status != Status::Ok)
+				{
+					return finishWithError(status);
+				}
+				resources.prefetched = nextImages.first(i + 1);
+			}
+		}
+
 		// SEG는 클래스 맵을 재사용하기 전에 같은 스트림에 이미지별 복사를 예약한다.
 		// 나머지 경로는 모든 후처리가 끝난 뒤 출력 텐서 전체를 한 번에 복사한다.
 		const bool perImageDownload = useGpuPostprocess && std::holds_alternative<SegmentationOptions>(options);
@@ -621,7 +667,12 @@ namespace VisionInference::Detail
 			if (useGpuPostprocess)
 			{
 				const Status status = m_task->PostprocessGpu(
-					resources.outputs, images[i].size(), options, resources.stream.Get(), i);
+					resources.outputs, 
+					images[i].size(),
+					options, 
+					resources.stream.Get(),
+					i);
+
 				if (status != Status::Ok)
 				{
 					return finishWithError(status);
@@ -657,8 +708,7 @@ namespace VisionInference::Detail
 
 		if (!resources.stream.Synchronize())
 		{
-			resources.executionFailed = true;
-			return Status::ExecutionFailed;
+			return finishWithError(Status::ExecutionFailed);
 		}
 
 #if VI_ENABLE_GPU_TIMING
