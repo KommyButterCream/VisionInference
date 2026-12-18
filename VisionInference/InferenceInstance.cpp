@@ -145,6 +145,10 @@ namespace VisionInference::Detail
 			DeviceBuffer image;	// 원본 BGR 이미지 GPU 메모리
 			CudaEvent uploaded;	// H2D 복사가 완료되는 지점
 			CudaEvent consumed;	// GPU 전처리가 원본 이미지 사용을 완료하는 지점
+			int width = 0;	// 	업로드한 이미지 너비
+			int height = 0; // 	업로드한 이미지 높이
+			std::size_t strideBytes = 0; // GPU에 패딩 없이 저장한 한 행의 크기
+			bool consumedRecorded = false; // 이전 전처리 완료 이벤트 등록 여부
 		};
 		SourceSlot sources[2];	// 2개의 Input Source Slot 사용하여 더블버퍼링
 		std::size_t nextSource = 0;	// 다음에 사용할 버퍼 인덱스
@@ -482,7 +486,7 @@ namespace VisionInference::Detail
 			std::size_t requiredBytes[2]{};
 			for (std::size_t i = 0; i < images.size(); ++i)
 			{
-				// 원본 이미지의 패딩을 제외한 순수 이미지 영역의 with * height 크기 획득
+				// 원본 행 패딩을 제외한 BGR 픽셀의 바이트 수를 계산한다.
 				const auto bytes = SourceImageBytes(images[i]);
 				if (bytes == 0)
 				{
@@ -527,69 +531,18 @@ namespace VisionInference::Detail
 			for (std::size_t i = 0; i < images.size(); ++i)
 			{
 				const auto index = resources.nextSource;
-				auto& source = resources.sources[index];
-				const auto uploadStream = resources.UploadStream();
-
-				// 같은 슬롯을 다시 쓸 때만 이전 전처리의 읽기 완료를 기다린다.
-				// i >= slotCount 의미 : 최초 사용 시에는 동일 요청에서 이전 데이터를 
-				// 읽거나 쓰는 전처리 작업이 없기 때문에 Wait 할 필요가 없다.
-				if (overlap && i >= slotCount && !source.consumed.Wait(uploadStream))
+				const auto upload = UploadSourceImage(images[i], index, i, timing != nullptr);
+				if (upload != Status::Ok)
 				{
-					return finishWithError(Status::ExecutionFailed);
-				}
-#if VI_ENABLE_GPU_TIMING
-				if (timing && overlap && !resources.imageEvents[i].uploadStart.Record(uploadStream))
-				{
-					return finishWithError(Status::ExecutionFailed);
-				}
-#endif
-				const auto& image = images[i];
-				std::size_t sourceStrideBytes = 0;
-				const auto uploadStatus = UploadSourceImage(image, resources, index, sourceStrideBytes);
-				if (uploadStatus != Status::Ok)
-				{
-					return finishWithError(uploadStatus);
+					return finishWithError(upload);
 				}
 
-#if VI_ENABLE_GPU_TIMING
-				if (timing && !resources.imageEvents[i].uploaded.Record(uploadStream))
+				const auto preprocess = PreprocessUploadedImage(index, i, timing != nullptr);
+				if (preprocess != Status::Ok)
 				{
-					return finishWithError(Status::ExecutionFailed);
-				}
-#endif
-				if (overlap && (!source.uploaded.Record(uploadStream) ||
-					!source.uploaded.Wait(resources.stream.Get())))
-				{
-					return finishWithError(Status::ExecutionFailed);
-				}
-#if VI_ENABLE_GPU_TIMING
-				if (timing && overlap && !resources.imageEvents[i].preprocessStart.Record(resources.stream.Get()))
-				{
-					return finishWithError(Status::ExecutionFailed);
-				}
-#endif
-				const auto status = m_task->PreprocessGpu(
-					static_cast<const unsigned char*>(source.image.Data()),
-					sourceStrideBytes, image.cols, image.rows, resources.inputs,
-					resources.stream.Get(), i);
-
-				if (status != Status::Ok)
-				{
-					return finishWithError(status);
-				}
-
-				if (overlap && !source.consumed.Record(resources.stream.Get()))
-				{
-					return finishWithError(Status::ExecutionFailed);
+					return finishWithError(preprocess);
 				}
 				resources.nextSource = (index + 1) % slotCount;
-
-#if VI_ENABLE_GPU_TIMING
-				if (timing && !resources.imageEvents[i].processed.Record(resources.stream.Get()))
-				{
-					return finishWithError(Status::ExecutionFailed);
-				}
-#endif
 			}
 		}
 		else
@@ -917,12 +870,15 @@ namespace VisionInference::Detail
 
 	Status InferenceInstance::UploadSourceImage(
 		const cv::Mat& image,
-		TensorRTResources& resources,
 		std::size_t slotIndex,
-		std::size_t& deviceStrideBytes) noexcept
+		[[maybe_unused]] std::size_t imageIndex, // for timing
+		[[maybe_unused]] bool measure) noexcept  // for timing
 	{
-		deviceStrideBytes = 0;
-		auto& source = resources.sources[slotIndex].image;
+		auto& resources = *m_resources;
+		auto& slot = resources.sources[slotIndex];
+		auto& source = slot.image;
+		const auto stream = resources.UploadStream();
+		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
 
 		const auto height = static_cast<std::size_t>(image.rows);
 		const auto rowBytes = static_cast<std::size_t>(image.cols) * 3;
@@ -934,6 +890,18 @@ namespace VisionInference::Detail
 			return Status::ResourcePreparationFailed;
 		}
 
+		// 같은 슬롯을 다시 쓰기 전에 마지막으로 등록한 전처리가 읽기를 끝내야 한다.
+		if (overlap && slot.consumedRecorded && !slot.consumed.Wait(stream))
+		{
+			return Status::ExecutionFailed;
+		}
+
+#if VI_ENABLE_GPU_TIMING
+		if (measure && overlap && !resources.imageEvents[imageIndex].uploadStart.Record(stream))
+		{
+			return Status::ExecutionFailed;
+		}
+#endif
 		cudaError_t copyStatus = cudaSuccess;
 
 		if (sourceStrideBytes == rowBytes)
@@ -944,7 +912,7 @@ namespace VisionInference::Detail
 				image.data,
 				requiredBytes,
 				cudaMemcpyHostToDevice,
-				resources.UploadStream());
+				stream);
 		}
 		else
 		{
@@ -957,7 +925,7 @@ namespace VisionInference::Detail
 				rowBytes,
 				height,
 				cudaMemcpyHostToDevice,
-				resources.UploadStream());
+				stream);
 		}
 
 		if (!CheckCuda(copyStatus, "source image upload"))
@@ -965,8 +933,74 @@ namespace VisionInference::Detail
 			return Status::ExecutionFailed;
 		}
 
-		deviceStrideBytes = rowBytes;
+#if VI_ENABLE_GPU_TIMING
+		if (measure && !resources.imageEvents[imageIndex].uploaded.Record(stream))
+		{
+			return Status::ExecutionFailed;
+		}
+#endif
+		if (overlap && !slot.uploaded.Record(stream))
+		{
+			return Status::ExecutionFailed;
+		}
 
+		// 전처리에서는 원본 cv::Mat을 다시 참조하지 않는다.
+		slot.width = image.cols;
+		slot.height = image.rows;
+		slot.strideBytes = rowBytes;
+		return Status::Ok;
+	}
+
+	Status InferenceInstance::PreprocessUploadedImage(
+		std::size_t slotIndex,
+		std::size_t imageIndex,
+		[[maybe_unused]] bool measure) noexcept
+	{
+		auto& resources = *m_resources;
+		auto& slot = resources.sources[slotIndex];
+		const auto stream = resources.stream.Get();
+		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
+
+		if (overlap && !slot.uploaded.Wait(stream))
+		{
+			return Status::ExecutionFailed;
+		}
+
+#if VI_ENABLE_GPU_TIMING
+		if (measure && overlap && !resources.imageEvents[imageIndex].preprocessStart.Record(stream))
+		{
+			return Status::ExecutionFailed;
+		}
+#endif
+		const auto status = m_task->PreprocessGpu(
+			static_cast<const unsigned char*>(slot.image.Data()),
+			slot.strideBytes,
+			slot.width, 
+			slot.height,
+			resources.inputs, 
+			stream, 
+			imageIndex);
+
+		if (status != Status::Ok)
+		{
+			return status;
+		}
+
+		if (overlap)
+		{
+			if (!slot.consumed.Record(stream))
+			{
+				return Status::ExecutionFailed;
+			}
+			slot.consumedRecorded = true;
+		}
+
+#if VI_ENABLE_GPU_TIMING
+		if (measure && !resources.imageEvents[imageIndex].processed.Record(stream))
+		{
+			return Status::ExecutionFailed;
+		}
+#endif
 		return Status::Ok;
 	}
 

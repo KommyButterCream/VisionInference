@@ -67,12 +67,17 @@ namespace VisionInference::Detail
             int deviceId,
             TensorRTResources& resources);
 
-        // 원본 BGR 이미지를 GPU의 연속된 행 배치로 전송
+        // 업로드와 전처리는 같은 원본 슬롯을 사용한다.
         [[nodiscard]] Status UploadSourceImage(
             const cv::Mat& image,
-            TensorRTResources& resources,
             std::size_t slotIndex,
-            std::size_t& deviceStrideBytes) noexcept;
+            std::size_t imageIndex,
+            bool measure) noexcept;
+
+        [[nodiscard]] Status PreprocessUploadedImage(
+            std::size_t slotIndex,
+            std::size_t imageIndex,
+            bool measure) noexcept;
 
         [[nodiscard]] Status PrepareBatch(TensorRTResources& resources, const char* inputName) noexcept;
 
