@@ -71,6 +71,7 @@ namespace VisionInference::Detail
         [[nodiscard]] Status UploadSourceImage(
             const cv::Mat& image,
             TensorRTResources& resources,
+            std::size_t slotIndex,
             std::size_t& deviceStrideBytes) noexcept;
 
         [[nodiscard]] Status PrepareBatch(TensorRTResources& resources, const char* inputName) noexcept;

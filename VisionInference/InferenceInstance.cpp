@@ -79,6 +79,7 @@ namespace VisionInference::Detail
 			{
 				return 0;
 			}
+
 			return rowBytes * height;
 		}
 
@@ -86,6 +87,7 @@ namespace VisionInference::Detail
 		{
 			// TensorRT 종료 과정의 참조를 위해 최초 생성 후 삭제하지 않는다.
 			static TensorRTLogger* const logger = new TensorRTLogger;
+
 			return *logger;
 		}
 	}
@@ -121,7 +123,9 @@ namespace VisionInference::Detail
 		// 원본 업로드와 전처리가 번갈아 실행되므로 이미지마다 경계를 보관한다.
 		struct ImageEvents
 		{
+			CudaEvent uploadStart;
 			CudaEvent uploaded;
+			CudaEvent preprocessStart;
 			CudaEvent processed;
 		};
 		std::vector<ImageEvents> imageEvents;
@@ -136,7 +140,19 @@ namespace VisionInference::Detail
 #endif
 
 		// GPU 전처리에 사용할 원본 BGR 이미지 저장소
-		DeviceBuffer sourceImage;
+		struct SourceSlot
+		{
+			DeviceBuffer image;	// 원본 BGR 이미지 GPU 메모리
+			CudaEvent uploaded;	// H2D 복사가 완료되는 지점
+			CudaEvent consumed;	// GPU 전처리가 원본 이미지 사용을 완료하는 지점
+		};
+		SourceSlot sources[2];	// 2개의 Input Source Slot 사용하여 더블버퍼링
+		std::size_t nextSource = 0;	// 다음에 사용할 버퍼 인덱스
+
+		cudaStream_t UploadStream() const noexcept
+		{
+			return pipelineMode == PipelineMode::OverlapUpload ? inputStream.Get() : stream.Get();
+		}
 
 		std::vector<TensorBuffer> inputs;
 		std::vector<TensorBuffer> outputs;
@@ -447,6 +463,8 @@ namespace VisionInference::Detail
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
 		const bool useGpuPostprocess = resources.postprocessBackend == ProcessingBackend::Cuda;
 
+		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
+		const std::size_t slotCount = overlap ? 2 : 1;
 		if (!useGpuPreprocess)
 		{
 			for (std::size_t i = 0; i < images.size(); ++i)
@@ -460,21 +478,28 @@ namespace VisionInference::Detail
 		}
 		else
 		{
-			// 첫 업로드 전에 가장 큰 이미지의 공간을 확보해 실행 중 재할당을 피한다.
-			std::size_t maxSourceBytes = 0;
-			for (const auto& image : images)
+			// 이전 요청은 이미 완료됐다. 이번 요청에서 각 슬롯에 필요한 최대 용량을 먼저 확보한다.
+			std::size_t requiredBytes[2]{};
+			for (std::size_t i = 0; i < images.size(); ++i)
 			{
-				const auto bytes = SourceImageBytes(image);
+				// 원본 이미지의 패딩을 제외한 순수 이미지 영역의 with * height 크기 획득
+				const auto bytes = SourceImageBytes(images[i]);
 				if (bytes == 0)
 				{
 					return Status::InvalidArgument;
 				}
-				maxSourceBytes = (std::max)(maxSourceBytes, bytes);
+
+				const auto index = (resources.nextSource + i) % slotCount;
+				requiredBytes[index] = (std::max)(requiredBytes[index], bytes);
 			}
 
-			if (!resources.sourceImage.EnsureCapacity(maxSourceBytes, resources.deviceId))
+			for (std::size_t i = 0; i < slotCount; ++i)
 			{
-				return Status::ResourcePreparationFailed;
+				// 용량이 부족한 경우에만 Device Buffer 재할당
+				if (requiredBytes[i] && !resources.sources[i].image.EnsureCapacity(requiredBytes[i], resources.deviceId))
+				{
+					return Status::ResourcePreparationFailed;
+				}
 			}
 		}
 
@@ -501,23 +526,50 @@ namespace VisionInference::Detail
 		{
 			for (std::size_t i = 0; i < images.size(); ++i)
 			{
-				// 같은 스트림에서 이전 커널이 원본을 읽은 뒤 다음 이미지로 덮어쓴다.
+				const auto index = resources.nextSource;
+				auto& source = resources.sources[index];
+				const auto uploadStream = resources.UploadStream();
+
+				// 같은 슬롯을 다시 쓸 때만 이전 전처리의 읽기 완료를 기다린다.
+				// i >= slotCount 의미 : 최초 사용 시에는 동일 요청에서 이전 데이터를 
+				// 읽거나 쓰는 전처리 작업이 없기 때문에 Wait 할 필요가 없다.
+				if (overlap && i >= slotCount && !source.consumed.Wait(uploadStream))
+				{
+					return finishWithError(Status::ExecutionFailed);
+				}
+#if VI_ENABLE_GPU_TIMING
+				if (timing && overlap && !resources.imageEvents[i].uploadStart.Record(uploadStream))
+				{
+					return finishWithError(Status::ExecutionFailed);
+				}
+#endif
 				const auto& image = images[i];
 				std::size_t sourceStrideBytes = 0;
-				const auto uploadStatus = UploadSourceImage(image, resources, sourceStrideBytes);
+				const auto uploadStatus = UploadSourceImage(image, resources, index, sourceStrideBytes);
 				if (uploadStatus != Status::Ok)
 				{
 					return finishWithError(uploadStatus);
 				}
 
 #if VI_ENABLE_GPU_TIMING
-				if (timing && !resources.imageEvents[i].uploaded.Record(resources.stream.Get()))
+				if (timing && !resources.imageEvents[i].uploaded.Record(uploadStream))
+				{
+					return finishWithError(Status::ExecutionFailed);
+				}
+#endif
+				if (overlap && (!source.uploaded.Record(uploadStream) ||
+					!source.uploaded.Wait(resources.stream.Get())))
+				{
+					return finishWithError(Status::ExecutionFailed);
+				}
+#if VI_ENABLE_GPU_TIMING
+				if (timing && overlap && !resources.imageEvents[i].preprocessStart.Record(resources.stream.Get()))
 				{
 					return finishWithError(Status::ExecutionFailed);
 				}
 #endif
 				const auto status = m_task->PreprocessGpu(
-					static_cast<const unsigned char*>(resources.sourceImage.Data()),
+					static_cast<const unsigned char*>(source.image.Data()),
 					sourceStrideBytes, image.cols, image.rows, resources.inputs,
 					resources.stream.Get(), i);
 
@@ -525,6 +577,12 @@ namespace VisionInference::Detail
 				{
 					return finishWithError(status);
 				}
+
+				if (overlap && !source.consumed.Record(resources.stream.Get()))
+				{
+					return finishWithError(Status::ExecutionFailed);
+				}
+				resources.nextSource = (index + 1) % slotCount;
 
 #if VI_ENABLE_GPU_TIMING
 				if (timing && !resources.imageEvents[i].processed.Record(resources.stream.Get()))
@@ -663,8 +721,11 @@ namespace VisionInference::Detail
 					const auto& events = resources.imageEvents[i];
 					float uploadMs = 0.0f;
 					float preprocessMs = 0.0f;
-					if (!inputReady->ElapsedMilliseconds(events.uploaded, uploadMs) ||
-						!events.uploaded.ElapsedMilliseconds(events.processed, preprocessMs))
+					// 스트림이 다르면 구간이 겹칠 수 있으므로 각각 같은 스트림에서 측정한다.
+					const auto& uploadStart = overlap ? events.uploadStart : *inputReady;
+					const auto& preprocessStart = overlap ? events.preprocessStart : events.uploaded;
+					if (!uploadStart.ElapsedMilliseconds(events.uploaded, uploadMs) ||
+						!preprocessStart.ElapsedMilliseconds(events.processed, preprocessMs))
 					{
 						return finishWithError(Status::ExecutionFailed);
 					}
@@ -857,16 +918,18 @@ namespace VisionInference::Detail
 	Status InferenceInstance::UploadSourceImage(
 		const cv::Mat& image,
 		TensorRTResources& resources,
+		std::size_t slotIndex,
 		std::size_t& deviceStrideBytes) noexcept
 	{
 		deviceStrideBytes = 0;
+		auto& source = resources.sources[slotIndex].image;
 
 		const auto height = static_cast<std::size_t>(image.rows);
 		const auto rowBytes = static_cast<std::size_t>(image.cols) * 3;
 		const auto sourceStrideBytes = image.step[0];
 		const auto requiredBytes = rowBytes * height;
 
-		if (!resources.sourceImage.Data() || resources.sourceImage.SizeBytes() < requiredBytes)
+		if (!source.Data() || source.SizeBytes() < requiredBytes)
 		{
 			return Status::ResourcePreparationFailed;
 		}
@@ -877,24 +940,24 @@ namespace VisionInference::Detail
 		{
 			// 원본과 대상 모두 행 사이에 패딩이 없어 전체를 한 번에 복사한다.
 			copyStatus = cudaMemcpyAsync(
-				resources.sourceImage.Data(),
+				source.Data(),
 				image.data,
 				requiredBytes,
 				cudaMemcpyHostToDevice,
-				resources.stream.Get());
+				resources.UploadStream());
 		}
 		else
 		{
 			// 원본의 패딩을 제외한 유효 픽셀만 연속된 GPU 버퍼로 복사한다.
 			copyStatus = cudaMemcpy2DAsync(
-				resources.sourceImage.Data(),
+				source.Data(),
 				rowBytes,
 				image.data,
 				sourceStrideBytes,
 				rowBytes,
 				height,
 				cudaMemcpyHostToDevice,
-				resources.stream.Get());
+				resources.UploadStream());
 		}
 
 		if (!CheckCuda(copyStatus, "source image upload"))
@@ -1192,12 +1255,29 @@ namespace VisionInference::Detail
 			return Status::ResourcePreparationFailed;
 		}
 
+		if (resources.pipelineMode == PipelineMode::OverlapUpload)
+		{
+			for (auto& source : resources.sources)
+			{
+				if (!source.uploaded.Create(resources.deviceId, false) ||
+					!source.consumed.Create(resources.deviceId, false))
+				{
+					return Status::ResourcePreparationFailed;
+				}
+			}
+		}
+
 #if VI_ENABLE_GPU_TIMING
 		if (resources.preprocessBackend == ProcessingBackend::Cuda)
 		{
 			resources.imageEvents = std::vector<TensorRTResources::ImageEvents>(resources.maxBatchSize);
 			for (auto& events : resources.imageEvents)
 			{
+				if (resources.pipelineMode == PipelineMode::OverlapUpload &&
+					(!events.uploadStart.Create(resources.deviceId) || !events.preprocessStart.Create(resources.deviceId)))
+				{
+					return Status::ResourcePreparationFailed;
+				}
 				if (!events.uploaded.Create(resources.deviceId) || !events.processed.Create(resources.deviceId))
 				{
 					return Status::ResourcePreparationFailed;

@@ -100,6 +100,8 @@ namespace VisionInference::Detail
 
     bool CudaEvent::Wait(cudaStream_t consumer) const noexcept
     {
+        // Consumer Stream에 앞으로 등록되는 작업은 해당 Event가 완료된 이후에 실행하도록 예약
+
         if (!m_recorded || m_event == nullptr || consumer == nullptr)
         {
             return false;
@@ -109,8 +111,7 @@ namespace VisionInference::Detail
         {
             return false;
         }
-
-        // Consumer Stream에 앞으로 등록되는 작업은 해당 Event가 완료된 이후에 실행하도록 예약
+        
         return CheckCuda(cudaStreamWaitEvent(consumer, m_event, 0), "cudaStreamWaitEvent");
     }
 

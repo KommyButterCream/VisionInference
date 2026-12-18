@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 
 namespace VisionInference
 {
@@ -50,9 +50,9 @@ namespace VisionInference
 
     enum class PipelineMode
     {
-        Sequential,     // ±âÁ¸ ´ÜÀÏ Stream ¼øÂ÷ Ã³¸®
-        OverlapUpload,  // ÀÌ¹ÌÁö ¾÷·Îµå ÁßÃ¸
-        MultiStream     // ÀÔ·Â¡¤Ãß·Ğ¡¤Ãâ·Â ÀüÃ¼ ÁßÃ¸
+        Sequential,     // ê¸°ì¡´ ë‹¨ì¼ Stream ìˆœì°¨ ì²˜ë¦¬
+        OverlapUpload,  // ì´ë¯¸ì§€ ì—…ë¡œë“œ ì¤‘ì²©
+        MultiStream     // ì…ë ¥Â·ì¶”ë¡ Â·ì¶œë ¥ ì „ì²´ ì¤‘ì²©
     };
 
     enum class ProcessingBackend
