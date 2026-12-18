@@ -413,6 +413,11 @@ namespace VisionInference::Detail
 		return m_resources != nullptr && m_task != nullptr;
 	}
 
+	bool InferenceInstance::HasExecutionFailed() const noexcept
+	{
+		return m_resources && m_resources->executionFailed;
+	}
+
 	Status InferenceInstance::Inference(
 		std::span<const cv::Mat> images,
 		const InferenceOptions& options,
@@ -435,17 +440,22 @@ namespace VisionInference::Detail
 		// 오류가 발생해도 앞서 등록한 작업이 원본과 결과 버퍼를 다 쓸 때까지 기다린다.
 		const auto finishWithError = [&resources](Status status) noexcept
 		{
+			// 실패 후에는 부분 복사 결과를 사용하지 않고 다음 요청이 직접 업로드한다.
+			resources.prefetched = {};
 			if (!resources.SynchronizeStreams() || status == Status::ExecutionFailed)
 			{
 				resources.executionFailed = true;
+
 				return Status::ExecutionFailed;
 			}
+
 			return status;
 		};
 
 		// 정상 경로에서는 전처리 스트림의 uploaded.Wait()가 복사 완료를 보장한다.
 		const auto prefetched = resources.prefetched;
 		resources.prefetched = {};
+
 		if (!prefetched.empty() && (prefetched.data() != images.data() || prefetched.size() > images.size()))
 		{
 			return finishWithError(Status::InvalidArgument);
@@ -487,9 +497,9 @@ namespace VisionInference::Detail
 
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
 		const bool useGpuPostprocess = resources.postprocessBackend == ProcessingBackend::Cuda;
-
 		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
 		const std::size_t slotCount = overlap ? 2 : 1;
+
 		if (!useGpuPreprocess)
 		{
 			for (std::size_t i = 0; i < images.size(); ++i)
@@ -653,7 +663,14 @@ namespace VisionInference::Detail
 				const auto status = UploadSourceImage(nextImages[i], index, i, false);
 				if (status != Status::Ok)
 				{
-					return finishWithError(status);
+					// 선행 복사는 선택 작업이다. 양쪽 스트림이 정상 종료된 경우에만
+					// 현재 결과를 계속 처리하고 다음 요청은 일반 업로드로 재시도한다.
+					resources.prefetched = {};
+					if (!resources.SynchronizeStreams())
+					{
+						return finishWithError(Status::ExecutionFailed);
+					}
+					break;
 				}
 				resources.prefetched = nextImages.first(i + 1);
 			}
@@ -781,10 +798,15 @@ namespace VisionInference::Detail
 		for (std::size_t i = 0; i < images.size(); ++i)
 		{
 			const auto status = m_task->Postprocess(
-				resources.outputs, images[i].size(), options, results[i], i);
+				resources.outputs, 
+				images[i].size(), 
+				options, 
+				results[i],
+				i);
+
 			if (status != Status::Ok)
 			{
-				return status;
+				return finishWithError(status);
 			}
 		}
 

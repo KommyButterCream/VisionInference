@@ -170,6 +170,7 @@ namespace VisionInference::Detail
             m_queued = 0;
             m_pending = 0;
 
+            m_failed = false;
             m_stopping = false;
         }
 
@@ -193,6 +194,12 @@ namespace VisionInference::Detail
                 {
                     token.m_submitStatus = m_stopping ? Status::QueueStopped : Status::ModelNotOpen;
 
+                    return token;
+                }
+
+                if (m_failed)
+                {
+                    token.m_submitStatus = Status::ExecutionFailed;
                     return token;
                 }
 
@@ -287,6 +294,7 @@ namespace VisionInference::Detail
         {
             // 현재 추론을 수행하는 요청
             std::shared_ptr<InferenceRequest> request;
+            bool failed = false;
 
             {
                 std::unique_lock queueLock(m_queueMutex);
@@ -315,7 +323,8 @@ namespace VisionInference::Detail
                 }
 
                 // 다음 요청이 도착할 때까지 현재 추론을 지연시키지 않는다.
-                if (overlapUpload && m_queued > 0)
+                failed = m_failed;
+                if (overlapUpload && !failed && !m_stopping && m_queued > 0)
                 {
                     // Queued Request 가 있으면 next 에 미리 준비해둔다.
                     next = dequeue();
@@ -330,7 +339,10 @@ namespace VisionInference::Detail
                 ? std::span<const cv::Mat>{ next->images }.first(next->batchSize)
                 : std::span<const cv::Mat>{};
 
-            const Status status = m_instance.Inference(images, request->options, results, nullptr, nextImages);
+            // 실행 불가 상태에서도 이미 접수한 요청은 모두 완료 통지한다.
+            const Status status = failed
+                ? Status::ExecutionFailed
+                : m_instance.Inference(images, request->options, results, nullptr, nextImages);
 
             if (status != Status::Ok)
             {
@@ -349,6 +361,8 @@ namespace VisionInference::Detail
 
             {
                 std::lock_guard queueLock(m_queueMutex);
+
+                m_failed = failed || m_instance.HasExecutionFailed();
 
                 // 완료를 관찰한 caller가 재접수할 수 있도록 먼저 한도를 반환한다.
                 --m_pending;

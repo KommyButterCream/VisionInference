@@ -68,6 +68,8 @@ namespace VisionInference::Detail
         // 대기 중과 실행 중 요청을 합친 개수
         std::size_t m_pending = 0;
 
+        // 치명적인 GPU 오류 이후에는 재Open까지 신규 접수를 거부한다.
+        bool m_failed = false;
         bool m_accepting = false;
         bool m_stopping = false;
 

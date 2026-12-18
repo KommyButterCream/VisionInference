@@ -51,6 +51,9 @@ namespace VisionInference::Detail
 
         [[nodiscard]] bool IsOpen() const noexcept;
 
+        // 실행 상태는 Worker에서만 확인한다.
+        [[nodiscard]] bool HasExecutionFailed() const noexcept;
+
         [[nodiscard]] Status Inference(
             std::span<const cv::Mat> images,
             const InferenceOptions& options,
