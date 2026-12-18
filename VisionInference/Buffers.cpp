@@ -11,13 +11,12 @@
 
 namespace VisionInference::Detail
 {
-#if VI_ENABLE_GPU_TIMING
     CudaEvent::~CudaEvent() noexcept
     {
         Reset();
     }
 
-    bool CudaEvent::Create(int deviceId) noexcept
+    bool CudaEvent::Create(int deviceId, bool enableTiming) noexcept
     {
         // 기존 event를 암묵적으로 교체하지 않는다.
         if (m_event != nullptr || deviceId < 0)
@@ -34,12 +33,14 @@ namespace VisionInference::Detail
 
         cudaEvent_t event = nullptr;
 
-        if (!CheckCuda(cudaEventCreate(&event), "cudaEventCreate"))
+        const unsigned int flags = enableTiming ? cudaEventDefault : cudaEventDisableTiming;
+        if (!CheckCuda(cudaEventCreateWithFlags(&event, flags), "cudaEventCreateWithFlags"))
         {
             return false;
         }
 
         m_event = event;
+        m_timingEnabled = enableTiming;
         m_deviceId = deviceId;
         m_recorded = false;
 
@@ -63,6 +64,7 @@ namespace VisionInference::Detail
         static_cast<void>(CheckCuda(cudaEventDestroy(m_event), "cudaEventDestroy"));
 
         m_event = nullptr;
+        m_timingEnabled = false;
         m_deviceId = -1;
         m_recorded = false;
     }
@@ -96,12 +98,30 @@ namespace VisionInference::Detail
         return true;
     }
 
+    bool CudaEvent::Wait(cudaStream_t consumer) const noexcept
+    {
+        if (!m_recorded || m_event == nullptr || consumer == nullptr)
+        {
+            return false;
+        }
+
+        if (!CheckCuda(cudaSetDevice(m_deviceId), "cudaSetDevice during event wait"))
+        {
+            return false;
+        }
+
+        // Consumer Stream에 앞으로 등록되는 작업은 해당 Event가 완료된 이후에 실행하도록 예약
+        return CheckCuda(cudaStreamWaitEvent(consumer, m_event, 0), "cudaStreamWaitEvent");
+    }
+
+#if VI_ENABLE_GPU_TIMING
     bool CudaEvent::ElapsedMilliseconds(const CudaEvent& end, float& milliseconds) const noexcept
     {
         // 실패한 경우 이전 측정값이 남지 않도록 한다.
         milliseconds = 0.0f;
 
-        if (m_event == nullptr ||
+        if (!m_timingEnabled || !end.m_timingEnabled ||
+            m_event == nullptr ||
             end.m_event == nullptr ||
             !m_recorded ||
             !end.m_recorded ||

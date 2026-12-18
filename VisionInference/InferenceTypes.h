@@ -48,6 +48,13 @@ namespace VisionInference
         Fixed
     };
 
+    enum class PipelineMode
+    {
+        Sequential,     // 기존 단일 Stream 순차 처리
+        OverlapUpload,  // 이미지 업로드 중첩
+        MultiStream     // 입력·추론·출력 전체 중첩
+    };
+
     enum class ProcessingBackend
     {
         Cpu,

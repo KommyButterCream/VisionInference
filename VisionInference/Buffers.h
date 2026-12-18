@@ -13,7 +13,6 @@
 
 namespace VisionInference::Detail
 {
-#if VI_ENABLE_GPU_TIMING
     class CudaEvent final
     {
     public:
@@ -27,14 +26,19 @@ namespace VisionInference::Detail
         CudaEvent& operator=(CudaEvent&&) = delete;
 
     public:
-        [[nodiscard]] bool Create(int deviceId) noexcept;
+        [[nodiscard]] bool Create(int deviceId, bool enableTiming = true) noexcept;
         void Reset() noexcept;
 
         [[nodiscard]] bool Record(cudaStream_t stream) noexcept;
 
+        // 소비 스트림에서 이후 작업이 이 이벤트의 완료를 기다리게 한다.
+        [[nodiscard]] bool Wait(cudaStream_t consumer) const noexcept;
+
+#if VI_ENABLE_GPU_TIMING
         // 시작 event인 this부터 end까지의 시간을 구한다.
         // 호출 전에 두 event가 기록된 GPU 작업의 완료를 보장해야 한다.
         [[nodiscard]] bool ElapsedMilliseconds(const CudaEvent& end, float& milliseconds) const noexcept;
+#endif
 
     private:
         cudaEvent_t m_event = nullptr;
@@ -42,8 +46,8 @@ namespace VisionInference::Detail
 
         // 기록 전 event를 측정에 사용하는 실수를 막는다.
         bool m_recorded = false;
+        bool m_timingEnabled = false;
     };
-#endif
 
     [[nodiscard]] bool CheckCuda(cudaError_t status, const char* operation) noexcept;
 

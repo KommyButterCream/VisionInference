@@ -97,6 +97,7 @@ namespace VisionInference::Detail
 		bool executionFailed = false;
 		bool dynamicBatch = false; // 엔진 입력의 첫 차원이 동적인지 여부
 		BatchMode batchMode = BatchMode::Dynamic;
+		PipelineMode pipelineMode = PipelineMode::Sequential;
 		std::size_t maxBatchSize = 1;     // 세션이 허용하는 이미지 수 상한
 		std::size_t currentBatchSize = 1; // Context와 텐서에 적용된 이미지 수
 
@@ -104,6 +105,15 @@ namespace VisionInference::Detail
 		std::unique_ptr<nvinfer1::ICudaEngine> engine;
 
 		CudaStream stream;
+		CudaStream inputStream;
+
+		[[nodiscard]] bool SynchronizeStreams() const noexcept
+		{
+			// 한쪽이 실패해도 다른 스트림의 작업 완료를 확인한다.
+			const bool inputDone = inputStream.Synchronize();
+			const bool computeDone = stream.Synchronize();
+			return inputDone && computeDone;
+		}
 
 #if VI_ENABLE_GPU_TIMING
 		// GPU 실행 구간의 경계를 기록한다.
@@ -210,6 +220,14 @@ namespace VisionInference::Detail
 			return Status::UnsupportedOption;
 		}
 
+		// 전체 파이프라인은 아직 지원하지 않는다.
+		if (options.pipelineMode != PipelineMode::Sequential &&
+			(options.pipelineMode != PipelineMode::OverlapUpload ||
+				options.preprocessBackend != ProcessingBackend::Cuda))
+		{
+			return Status::UnsupportedOption;
+		}
+
 		if (options.hostMemoryMode != HostMemoryMode::Pageable &&
 			options.hostMemoryMode != HostMemoryMode::Pinned)
 		{
@@ -225,6 +243,7 @@ namespace VisionInference::Detail
 			resources->useCudaGraph = options.useCudaGraph;
 			resources->maxBatchSize = options.maxBatchSize;
 			resources->batchMode = options.batchMode;
+			resources->pipelineMode = options.pipelineMode;
 
 			std::unique_ptr<InferenceInterface> task;
 
@@ -349,7 +368,7 @@ namespace VisionInference::Detail
 			}
 
 			// Task 와 버퍼를 정리하기 전에 GPU 완료를 확인
-			if (!m_resources->stream.Synchronize())
+			if (!m_resources->SynchronizeStreams())
 			{
 				status = Status::ExecutionFailed;
 			}
@@ -462,7 +481,7 @@ namespace VisionInference::Detail
 		// 오류가 발생해도 앞서 등록한 작업이 원본과 결과 버퍼를 다 쓸 때까지 기다린다.
 		const auto finishWithError = [&resources](Status status) noexcept
 		{
-			if (!resources.stream.Synchronize() || status == Status::ExecutionFailed)
+			if (!resources.SynchronizeStreams() || status == Status::ExecutionFailed)
 			{
 				resources.executionFailed = true;
 				return Status::ExecutionFailed;
@@ -1140,7 +1159,8 @@ namespace VisionInference::Detail
 			resources.deviceId < 0 ||
 			resources.inputs.empty() ||
 			resources.outputs.empty() ||
-			resources.stream.Get() != nullptr)
+			resources.stream.Get() != nullptr ||
+			resources.inputStream.Get() != nullptr)
 		{
 			return Status::InvalidArgument;
 		}
@@ -1162,6 +1182,12 @@ namespace VisionInference::Detail
 		}
 
 		if (!resources.stream.Create(resources.deviceId))
+		{
+			return Status::ResourcePreparationFailed;
+		}
+
+		if (resources.pipelineMode == PipelineMode::OverlapUpload &&
+			!resources.inputStream.Create(resources.deviceId))
 		{
 			return Status::ResourcePreparationFailed;
 		}
