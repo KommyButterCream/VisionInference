@@ -1,39 +1,30 @@
 #include "SegmentationTask.h"
 
-#include "CudaPreprocess.cuh"
+#include "Preprocess.h"
 #include "CudaPostprocess.cuh"
 
 #include <cuda_runtime_api.h> // for cudaStream_t, cudaMemsetAsync, cudaMemcpyAsync, cudaMemcpyDeviceToHost, cudaStreamSynchronize
-#include <NvInferRuntime.h> // for nvinfer1::DataType
+#include <NvInferRuntime.h>    // for nvinfer1::DataType
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
-#include <opencv2/core.hpp> // for cv::Mat, cv::Size, cv::Rect, cv::Vec3b, CV_8UC3, CV_32FC1
+#include <opencv2/core.hpp>    // for cv::Mat, cv::Size, cv::Rect, CV_32FC1
 
 #include <algorithm> // for std::min, std::clamp, std::fill, std::sort
-#include <cmath> // for std::isfinite, std::floor, std::ceil, std::log
-#include <cstddef> // for std::size_t
-#include <cstdint> // for std::int32_t, std::int64_t, std::uint8_t
-#include <limits> // for std::numeric_limits
-#include <memory> // for std::make_unique
-#include <new> // for std::bad_alloc
-#include <numeric> // for std::gcd
-#include <span> // for std::span
-#include <utility> // for std::move
-#include <variant> // for std::get_if
-#include <vector> // for std::vector
+#include <cmath>     // for std::isfinite, std::floor, std::ceil, std::log
+#include <cstddef>   // for std::size_t
+#include <cstdint>   // for std::int32_t, std::int64_t, std::uint8_t
+#include <limits>    // for std::numeric_limits
+#include <memory>    // for std::make_unique
+#include <new>       // for std::bad_alloc
+#include <numeric>   // for std::gcd
+#include <span>      // for std::span
+#include <utility>   // for std::move
+#include <variant>   // for std::get_if
+#include <vector>    // for std::vector
 
 namespace VisionInference::Detail
 {
 	namespace
 	{
-		namespace BgrChannel
-		{
-			enum Index
-			{
-				Blue = 0,
-				Green,
-				Red
-			};
-		}
 
 		// 이미지 입력과 prototype 출력 모두 NCHW 구조다.
 		namespace TensorAxis
@@ -61,9 +52,9 @@ namespace VisionInference::Detail
 	}
 
 	Status SegmentationTask::Configure(
-	    std::span<const TensorBuffer> inputs,
-	    std::span<const TensorBuffer> outputs,
-	    const ModelOptions& options) noexcept
+		std::span<const TensorBuffer> inputs,
+		std::span<const TensorBuffer> outputs,
+		const ModelOptions& options) noexcept
 	{
 		m_gpu.reset();
 
@@ -85,15 +76,15 @@ namespace VisionInference::Detail
 		}
 
 		if (options.segmentationClassCount <= 0 || options.segmentationClassCount > 255 ||
-		    options.segmentationMaxPixels == 0)
+			options.segmentationMaxPixels == 0)
 		{
 			return Status::InvalidArgument;
 		}
 
 		if ((options.preprocessBackend != ProcessingBackend::Cpu &&
-		        options.preprocessBackend != ProcessingBackend::Cuda) ||
-		    (options.postprocessBackend != ProcessingBackend::Cpu &&
-		        options.postprocessBackend != ProcessingBackend::Cuda))
+		     options.preprocessBackend != ProcessingBackend::Cuda) ||
+			(options.postprocessBackend != ProcessingBackend::Cpu &&
+		     options.postprocessBackend != ProcessingBackend::Cuda))
 		{
 			return Status::UnsupportedOption;
 		}
@@ -114,8 +105,8 @@ namespace VisionInference::Detail
 		constexpr int maxInt = (std::numeric_limits<int>::max)();
 
 		if (inputShape.nbDims != 4 || inputShape.d[TensorAxis::Batch] != 1 || inputShape.d[TensorAxis::Channels] != 3 ||
-		    inputShape.d[TensorAxis::Height] <= 0 || inputShape.d[TensorAxis::Width] <= 0 ||
-		    inputShape.d[TensorAxis::Height] > maxInt || inputShape.d[TensorAxis::Width] > maxInt)
+			inputShape.d[TensorAxis::Height] <= 0 || inputShape.d[TensorAxis::Width] <= 0 ||
+			inputShape.d[TensorAxis::Height] > maxInt || inputShape.d[TensorAxis::Width] > maxInt)
 		{
 			return Status::UnsupportedModel;
 		}
@@ -129,7 +120,7 @@ namespace VisionInference::Detail
 			const auto& output = outputs[index];
 
 			if (output.Name().empty() || output.Name() == input.Name() ||
-			    output.DataType() != nvinfer1::DataType::kFLOAT || output.ElementCount() == 0)
+				output.DataType() != nvinfer1::DataType::kFLOAT || output.ElementCount() == 0)
 			{
 				return Status::UnsupportedModel;
 			}
@@ -166,9 +157,9 @@ namespace VisionInference::Detail
 
 		// Prototype: [1, M, maskHeight, maskWidth].
 		if (prototypeShape.d[TensorAxis::Batch] != 1 || prototypeShape.d[TensorAxis::Channels] <= 0 ||
-		    prototypeShape.d[TensorAxis::Height] <= 0 || prototypeShape.d[TensorAxis::Width] <= 0 ||
-		    prototypeShape.d[TensorAxis::Channels] > maxInt || prototypeShape.d[TensorAxis::Height] > maxInt ||
-		    prototypeShape.d[TensorAxis::Width] > maxInt)
+			prototypeShape.d[TensorAxis::Height] <= 0 || prototypeShape.d[TensorAxis::Width] <= 0 ||
+			prototypeShape.d[TensorAxis::Channels] > maxInt || prototypeShape.d[TensorAxis::Height] > maxInt ||
+			prototypeShape.d[TensorAxis::Width] > maxInt)
 		{
 			return Status::UnsupportedModel;
 		}
@@ -178,8 +169,8 @@ namespace VisionInference::Detail
 		// Prediction: [1, N, 6 + M].
 		// 후보의 계수 개수와 prototype 채널 수가 일치해야 한다.
 		if (predictionShape.d[PredictionAxis::Batch] != 1 || predictionShape.d[PredictionAxis::Candidates] <= 0 ||
-		    predictionShape.d[PredictionAxis::Candidates] > maxInt ||
-		    predictionShape.d[PredictionAxis::Fields] !=
+			predictionShape.d[PredictionAxis::Candidates] > maxInt ||
+			predictionShape.d[PredictionAxis::Fields] !=
 		        static_cast<std::int64_t>(PredictionColumn::MaskBegin) + maskChannels)
 		{
 			return Status::UnsupportedModel;
@@ -236,14 +227,14 @@ namespace VisionInference::Detail
 
 		// 객체 점수 기준은 0과 1을 포함한다.
 		if (!std::isfinite(segmentation->scoreThreshold) || segmentation->scoreThreshold < 0.0f ||
-		    segmentation->scoreThreshold > 1.0f)
+			segmentation->scoreThreshold > 1.0f)
 		{
 			return Status::InvalidArgument;
 		}
 
 		// 마스크 확률 기준은 0과 1 사이의 유한값으로 제한한다.
 		if (!std::isfinite(segmentation->maskThreshold) || segmentation->maskThreshold <= 0.0f ||
-		    segmentation->maskThreshold >= 1.0f)
+			segmentation->maskThreshold >= 1.0f)
 		{
 			return Status::InvalidArgument;
 		}
@@ -257,244 +248,46 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
-	Status SegmentationTask::Preprocess(
-	    const cv::Mat& image,
-	    std::span<TensorBuffer> inputs,
-	    std::size_t imageIndex) const noexcept
+	Status SegmentationTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs, std::size_t imageIndex)
+		const noexcept
 	{
-		if (m_targetWidth <= 0 || m_targetHeight <= 0 || m_maxPixels == 0)
+		const auto status = ValidateSourceSize(image.size());
+		if (status != Status::Ok)
 		{
-			return Status::ModelNotOpen;
+			return status;
 		}
 
-		if (image.empty() || image.dims != 2 || image.type() != CV_8UC3 || image.rows <= 0 || image.cols <= 0 ||
-		    image.step[1] != 3 || inputs.size() != 1)
-		{
-			return Status::InvalidArgument;
-		}
-
-		const auto sourceWidth = static_cast<std::size_t>(image.cols);
-		const auto sourceHeight = static_cast<std::size_t>(image.rows);
-
-		constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
-
-		// ROI와 행 패딩은 허용하되 잘못된 stride와 크기 계산은 거부한다.
-		if (sourceWidth > maxSize / 3 || image.step[0] < sourceWidth * 3 || image.step[0] > maxSize / sourceHeight ||
-		    sourceWidth > maxSize / sourceHeight)
-		{
-			return Status::InvalidArgument;
-		}
-
-		// 결과 클래스 맵은 원본 이미지 크기이므로 결과 슬롯 한도를 확인한다.
-		if (sourceWidth * sourceHeight > m_maxPixels)
-		{
-			return Status::ResourceExhausted;
-		}
-
-		auto& input = inputs.front();
-		const auto& shape = input.Shape();
-		auto host = input.Host(imageIndex);
-
-		if (input.DataType() != nvinfer1::DataType::kFLOAT || shape.nbDims != 4 || shape.d[TensorAxis::Batch] <= 0 ||
-		    shape.d[TensorAxis::Channels] != 3 || shape.d[TensorAxis::Height] != m_targetHeight ||
-		    shape.d[TensorAxis::Width] != m_targetWidth)
-		{
-			return Status::InvalidArgument;
-		}
-
-		const auto targetWidth = static_cast<std::size_t>(m_targetWidth);
-		const auto targetHeight = static_cast<std::size_t>(m_targetHeight);
-
-		if (targetWidth > maxSize / targetHeight)
-		{
-			return Status::InvalidArgument;
-		}
-
-		// 한 채널이 차지하는 원소 수다.
-		const std::size_t planeSize = targetWidth * targetHeight;
-
-		if (planeSize > maxSize / 3 || input.ElementsPerImage() != planeSize * 3)
-		{
-			return Status::InvalidArgument;
-		}
-
-		if (host.size() != input.ElementsPerImage())
-		{
-			return Status::ResourcePreparationFailed;
-		}
-
-		LetterboxInfo info;
-
-		if (!CalculateLetterbox(image.cols, image.rows, info))
-		{
-			return Status::InvalidArgument;
-		}
-
-		try
-		{
-			cv::Mat resized;
-
-			cv::resize(image, resized, cv::Size(info.m_resizedWidth, info.m_resizedHeight), 0.0, 0.0, cv::INTER_LINEAR);
-
-			constexpr float normalizeScale = 1.0f / 255.0f;
-			constexpr float paddingValue = 114.0f * normalizeScale;
-
-			// 전체를 패딩으로 채운 뒤 실제 이미지 영역만 덮어쓴다.
-			std::fill(host.begin(), host.end(), paddingValue);
-
-			float* const red = host.data();
-			float* const green = red + planeSize;
-			float* const blue = green + planeSize;
-
-			for (int y = 0; y < info.m_resizedHeight; ++y)
-			{
-				const cv::Vec3b* row = resized.ptr<cv::Vec3b>(y);
-
-				const std::size_t destinationRow = static_cast<std::size_t>(y + info.m_padTop) * targetWidth;
-
-				for (int x = 0; x < info.m_resizedWidth; ++x)
-				{
-					const std::size_t index = destinationRow + static_cast<std::size_t>(x + info.m_padLeft);
-
-					// BGR를 RGB 평면으로 분리하면서 0~1로 정규화한다.
-					red[index] = row[x][BgrChannel::Red] * normalizeScale;
-					green[index] = row[x][BgrChannel::Green] * normalizeScale;
-					blue[index] = row[x][BgrChannel::Blue] * normalizeScale;
-				}
-			}
-
-			return Status::Ok;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return Status::OutOfMemory;
-		}
-		catch (...)
-		{
-			return Status::PreprocessFailed;
-		}
+		return PreprocessLetterbox(image, inputs, imageIndex, m_targetWidth, m_targetHeight);
 	}
 
 	Status SegmentationTask::PreprocessGpu(
-	    const unsigned char* source,
-	    std::size_t sourceStrideBytes,
-	    int sourceWidth,
-	    int sourceHeight,
-	    std::span<TensorBuffer> inputs,
-	    cudaStream_t stream,
-	    std::size_t imageIndex) const noexcept
+		const InputSlot& slot,
+		std::span<TensorBuffer> inputs,
+		cudaStream_t stream,
+		std::size_t imageIndex) const noexcept
 	{
-		if (m_targetWidth <= 0 || m_targetHeight <= 0 || m_maxPixels == 0)
+		const auto status = ValidateSourceSize(cv::Size{ slot.m_width, slot.m_height });
+		if (status != Status::Ok)
 		{
-			return Status::ModelNotOpen;
+			return status;
 		}
 
-		// source는 이미 GPU로 업로드된 BGR 이미지다.
-		if (source == nullptr || stream == nullptr || sourceWidth <= 0 || sourceHeight <= 0 || inputs.size() != 1)
-		{
-			return Status::InvalidArgument;
-		}
-
-		const auto width = static_cast<std::size_t>(sourceWidth);
-		const auto height = static_cast<std::size_t>(sourceHeight);
-
-		constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
-
-		// 행 패딩을 허용하되 주소와 픽셀 수 계산의 오버플로우를 방지한다.
-		if (width > maxSize / 3 || sourceStrideBytes < width * 3 || sourceStrideBytes > maxSize / height ||
-		    width > maxSize / height)
-		{
-			return Status::InvalidArgument;
-		}
-
-		if (width * height > m_maxPixels)
-		{
-			return Status::ResourceExhausted;
-		}
-
-		auto& input = inputs.front();
-		const auto& shape = input.Shape();
-
-		if (input.DataType() != nvinfer1::DataType::kFLOAT || shape.nbDims != 4 || shape.d[TensorAxis::Batch] <= 0 ||
-		    shape.d[TensorAxis::Channels] != 3 || shape.d[TensorAxis::Height] != m_targetHeight ||
-		    shape.d[TensorAxis::Width] != m_targetWidth)
-		{
-			return Status::InvalidArgument;
-		}
-
-		const auto targetWidth = static_cast<std::size_t>(m_targetWidth);
-		const auto targetHeight = static_cast<std::size_t>(m_targetHeight);
-
-		if (targetWidth > maxSize / targetHeight)
-		{
-			return Status::InvalidArgument;
-		}
-
-		const std::size_t planeSize = targetWidth * targetHeight;
-
-		if (planeSize > maxSize / 3 || input.ElementsPerImage() != planeSize * 3)
-		{
-			return Status::InvalidArgument;
-		}
-
-		if (imageIndex >= static_cast<std::size_t>(shape.d[TensorAxis::Batch]))
-		{
-			return Status::InvalidArgument;
-		}
-
-		float* const destination = input.DeviceData(imageIndex);
-		if (destination == nullptr)
-		{
-			return Status::ResourcePreparationFailed;
-		}
-
-		LetterboxInfo info;
-
-		// CPU 경로와 동일한 resize 크기와 패딩 위치를 사용한다.
-		if (!CalculateLetterbox(sourceWidth, sourceHeight, info))
-		{
-			return Status::InvalidArgument;
-		}
-
-		// OBJ와 SEG의 입력 전처리가 같으므로 기존 커널을 재사용한다.
-		if (!CheckCuda(
-		        LaunchDetectionPreprocess(
-		            source,
-		            sourceStrideBytes,
-		            sourceWidth,
-		            sourceHeight,
-		            info.m_resizedWidth,
-		            info.m_resizedHeight,
-		            info.m_padLeft,
-		            info.m_padTop,
-		            m_targetWidth,
-		            m_targetHeight,
-		            destination,
-		            stream),
-		        "LaunchDetectionPreprocess"))
-		{
-			return Status::ExecutionFailed;
-		}
-
-		// 커널 등록 성공이며, GPU 작업 완료 대기는 호출자가 담당한다.
-		return Status::Ok;
+		return PreprocessLetterboxGpu(slot, inputs, stream, imageIndex, m_targetWidth, m_targetHeight);
 	}
 
 	Status SegmentationTask::Postprocess(
-	    std::span<const TensorBuffer> outputs,
-	    cv::Size sourceSize,
-	    const InferenceOptions& options,
-	    TaskResult& result,
-	    std::size_t imageIndex) const noexcept
+		std::span<const TensorBuffer> outputs,
+		cv::Size sourceSize,
+		const InferenceOptions& options,
+		TaskResult& result,
+		std::size_t imageIndex) const noexcept
 	{
 		if (m_gpu)
 		{
 			// Download의 목적지 배열은 stream 동기화 후에만 읽는다.
 			const Status optionStatus = ValidateOptions(options);
 
-			cv::Size workingSize;
-			cv::Rect contentRect;
-			const Status regionStatus = CalculateMaskRegion(sourceSize, workingSize, contentRect);
+			const auto regionStatus = ValidateSourceSize(sourceSize);
 
 			if (optionStatus != Status::Ok || regionStatus != Status::Ok)
 			{
@@ -554,6 +347,15 @@ namespace VisionInference::Detail
 			return Status::ResourcePreparationFailed;
 		}
 
+		cv::Size workingSize;
+		cv::Rect contentRect;
+		const Status regionStatus = CalculateMaskRegion(sourceSize, workingSize, contentRect);
+
+		if (regionStatus != Status::Ok)
+		{
+			return regionStatus;
+		}
+
 		std::vector<std::size_t> selected;
 
 		const Status selectStatus = SelectCandidates(outputs, options, imageIndex, selected);
@@ -565,7 +367,7 @@ namespace VisionInference::Detail
 
 		LetterboxInfo info;
 
-		if (!CalculateLetterbox(sourceSize.width, sourceSize.height, info))
+		if (!CalculateLetterbox(sourceSize.width, sourceSize.height, info, m_targetWidth, m_targetHeight))
 		{
 			return Status::InvalidArgument;
 		}
@@ -574,7 +376,7 @@ namespace VisionInference::Detail
 		const auto prototypes = outputs[m_prototypeIndex].Host(imageIndex);
 
 		const std::size_t rowSize =
-		    static_cast<std::size_t>(PredictionColumn::MaskBegin) + static_cast<std::size_t>(m_maskChannels);
+			static_cast<std::size_t>(PredictionColumn::MaskBegin) + static_cast<std::size_t>(m_maskChannels);
 
 		const auto* segmentation = std::get_if<SegmentationOptions>(&options);
 
@@ -586,7 +388,7 @@ namespace VisionInference::Detail
 		{
 			// 후보가 없을 때도 원본 크기의 배경 맵을 반환한다.
 			result.m_segmentation.resize(pixelCount);
-			std::fill(result.m_segmentation.begin(), result.m_segmentation.end(), std::uint8_t{0});
+			std::fill(result.m_segmentation.begin(), result.m_segmentation.end(), std::uint8_t{ 0 });
 
 			// 요청 안에서 모든 후보가 두 작업 버퍼를 재사용한다.
 			cv::Mat mask;
@@ -598,24 +400,24 @@ namespace VisionInference::Detail
 
 				// 모델 입력 좌표에서 패딩을 제거하고 원본 좌표로 복원한다.
 				const double left = std::clamp(
-				    (static_cast<double>(row[PredictionColumn::Left]) - info.m_padLeft) / info.m_scaleX,
-				    0.0,
-				    static_cast<double>(sourceSize.width));
+					(static_cast<double>(row[PredictionColumn::Left]) - info.m_padLeft) / info.m_scaleX,
+					0.0,
+					static_cast<double>(sourceSize.width));
 
 				const double top = std::clamp(
-				    (static_cast<double>(row[PredictionColumn::Top]) - info.m_padTop) / info.m_scaleY,
-				    0.0,
-				    static_cast<double>(sourceSize.height));
+					(static_cast<double>(row[PredictionColumn::Top]) - info.m_padTop) / info.m_scaleY,
+					0.0,
+					static_cast<double>(sourceSize.height));
 
 				const double right = std::clamp(
-				    (static_cast<double>(row[PredictionColumn::Right]) - info.m_padLeft) / info.m_scaleX,
-				    0.0,
-				    static_cast<double>(sourceSize.width));
+					(static_cast<double>(row[PredictionColumn::Right]) - info.m_padLeft) / info.m_scaleX,
+					0.0,
+					static_cast<double>(sourceSize.width));
 
 				const double bottom = std::clamp(
-				    (static_cast<double>(row[PredictionColumn::Bottom]) - info.m_padTop) / info.m_scaleY,
-				    0.0,
-				    static_cast<double>(sourceSize.height));
+					(static_cast<double>(row[PredictionColumn::Bottom]) - info.m_padTop) / info.m_scaleY,
+					0.0,
+					static_cast<double>(sourceSize.height));
 
 				// 정수 픽셀 좌표에 left <= x < right 조건을 적용한다.
 				const int beginX = static_cast<int>(std::ceil(left));
@@ -629,8 +431,8 @@ namespace VisionInference::Detail
 				}
 
 				const std::span<const float> coefficients(
-				    row + PredictionColumn::MaskBegin,
-				    static_cast<std::size_t>(m_maskChannels));
+					row + PredictionColumn::MaskBegin,
+					static_cast<std::size_t>(m_maskChannels));
 
 				Status status = CalculateMask(coefficients, prototypes, mask);
 
@@ -641,7 +443,7 @@ namespace VisionInference::Detail
 					return status;
 				}
 
-				status = RestoreMask(mask, sourceSize, restored);
+				status = RestoreMask(mask, sourceSize, workingSize, contentRect, restored);
 
 				if (status != Status::Ok)
 				{
@@ -700,12 +502,12 @@ namespace VisionInference::Detail
 	}
 
 	Status SegmentationTask::PostprocessGpu(
-	    std::span<TensorBuffer> outputs,
-	    cv::Size sourceSize,
-	    const InferenceOptions& options,
-	    cudaStream_t stream,
-	    std::size_t imageIndex,
-	    OutputSlot& slot) const noexcept
+		std::span<TensorBuffer> outputs,
+		cv::Size sourceSize,
+		const InferenceOptions& options,
+		cudaStream_t stream,
+		std::size_t imageIndex,
+		OutputSlot& slot) const noexcept
 	{
 		const Status optionStatus = ValidateOptions(options);
 
@@ -732,7 +534,7 @@ namespace VisionInference::Detail
 		}
 
 		if (outputs.size() != 2 || m_predictionIndex >= outputs.size() || m_prototypeIndex >= outputs.size() ||
-		    m_predictionIndex == m_prototypeIndex)
+			m_predictionIndex == m_prototypeIndex)
 		{
 			return Status::InvalidArgument;
 		}
@@ -747,19 +549,19 @@ namespace VisionInference::Detail
 
 		// Configure에서 확인한 prediction 구조와 같은지 검사한다.
 		if (prediction.DataType() != nvinfer1::DataType::kFLOAT || predictionShape.nbDims != 3 ||
-		    predictionShape.d[PredictionAxis::Batch] <= 0 ||
-		    imageIndex >= static_cast<std::size_t>(predictionShape.d[PredictionAxis::Batch]) ||
-		    predictionShape.d[PredictionAxis::Candidates] != static_cast<std::int64_t>(m_candidateCount) ||
-		    predictionShape.d[PredictionAxis::Fields] != fieldCount)
+			predictionShape.d[PredictionAxis::Batch] <= 0 ||
+			imageIndex >= static_cast<std::size_t>(predictionShape.d[PredictionAxis::Batch]) ||
+			predictionShape.d[PredictionAxis::Candidates] != static_cast<std::int64_t>(m_candidateCount) ||
+			predictionShape.d[PredictionAxis::Fields] != fieldCount)
 		{
 			return Status::InvalidArgument;
 		}
 
 		// Prototype은 [N, maskChannels, maskHeight, maskWidth]다.
 		if (prototype.DataType() != nvinfer1::DataType::kFLOAT || prototypeShape.nbDims != 4 ||
-		    prototypeShape.d[TensorAxis::Batch] != predictionShape.d[PredictionAxis::Batch] ||
-		    prototypeShape.d[TensorAxis::Channels] != m_maskChannels ||
-		    prototypeShape.d[TensorAxis::Height] != m_maskHeight || prototypeShape.d[TensorAxis::Width] != m_maskWidth)
+			prototypeShape.d[TensorAxis::Batch] != predictionShape.d[PredictionAxis::Batch] ||
+			prototypeShape.d[TensorAxis::Channels] != m_maskChannels ||
+			prototypeShape.d[TensorAxis::Height] != m_maskHeight || prototypeShape.d[TensorAxis::Width] != m_maskWidth)
 		{
 			return Status::InvalidArgument;
 		}
@@ -781,7 +583,7 @@ namespace VisionInference::Detail
 
 		// CalculateMaskRegion에서 원본 픽셀 수의 범위 검사를 마쳤다.
 		const std::size_t sourcePixels =
-		    static_cast<std::size_t>(sourceSize.width) * static_cast<std::size_t>(sourceSize.height);
+			static_cast<std::size_t>(sourceSize.width) * static_cast<std::size_t>(sourceSize.height);
 
 		constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
 
@@ -803,44 +605,23 @@ namespace VisionInference::Detail
 
 		// 모델을 열 때 확보한 작업 공간을 요청마다 재사용한다.
 		if (m_gpu->m_candidates.Data() == nullptr ||
-		    m_gpu->m_candidates.SizeBytes() / sizeof(std::int32_t) < m_candidateCount ||
-		    m_gpu->m_candidateCount.Data() == nullptr || m_gpu->m_candidateCount.SizeBytes() < sizeof(std::int32_t) ||
-		    slot.m_error.Data() == nullptr || slot.m_error.SizeBytes() < sizeof(std::int32_t) ||
-		    m_gpu->m_mask.Data() == nullptr || m_gpu->m_mask.SizeBytes() / sizeof(float) < maskPixels ||
-		    slot.m_buffer.Data() == nullptr || slot.m_buffer.SizeBytes() < sourcePixels)
+			m_gpu->m_candidates.SizeBytes() / sizeof(std::int32_t) < m_candidateCount ||
+			m_gpu->m_candidateCount.Data() == nullptr || m_gpu->m_candidateCount.SizeBytes() < sizeof(std::int32_t) ||
+			slot.m_error.Data() == nullptr || slot.m_error.SizeBytes() < sizeof(std::int32_t) ||
+			m_gpu->m_mask.Data() == nullptr || m_gpu->m_mask.SizeBytes() / sizeof(float) < maskPixels ||
+			slot.m_buffer.Data() == nullptr || slot.m_buffer.SizeBytes() < sourcePixels)
 		{
 			return Status::ResourcePreparationFailed;
 		}
 
 		if (needsExpansion && (m_gpu->m_expandedMask.Data() == nullptr ||
-		                          m_gpu->m_expandedMask.SizeBytes() / sizeof(float) < workingPixels))
+		                       m_gpu->m_expandedMask.SizeBytes() / sizeof(float) < workingPixels))
 		{
 			return Status::ResourcePreparationFailed;
 		}
 
-		auto* candidates = static_cast<std::int32_t*>(m_gpu->m_candidates.Data());
-		auto* selectedCount = static_cast<std::int32_t*>(m_gpu->m_candidateCount.Data());
 		auto* error = static_cast<std::int32_t*>(slot.m_error.Data());
 		auto* classMap = static_cast<std::uint8_t*>(slot.m_buffer.Data()); // 최종 결과가 담기는 버퍼
-
-		LetterboxInfo letterbox;
-
-		if (!CalculateLetterbox(sourceSize.width, sourceSize.height, letterbox))
-		{
-			return Status::InvalidArgument;
-		}
-
-		// CPU 후처리와 동일하게 확률 임계값을 logit 임계값으로 바꿔 확률로 변환.
-		const double threshold = segmentation->maskThreshold;
-		const double logitThreshold = std::log(threshold / (1.0 - threshold));
-
-		// 모델 출력 크기와 동일한 크기의 재사용 버퍼
-		auto* mask = static_cast<float*>(m_gpu->m_mask.Data());
-		auto* expandedMask = static_cast<float*>(m_gpu->m_expandedMask.Data());
-
-		// 실제 선택 수는 GPU에 있으므로 CPU에서는 처리 가능한 상한을 사용한다.
-		const std::size_t candidateLimit =
-		    segmentation->maxInstances == 0 ? m_candidateCount : segmentation->maxInstances;
 
 		// 이전 요청의 결과를 지운다. 클래스 맵의 0은 배경이다.
 		if (!CheckCuda(cudaMemsetAsync(classMap, 0, sourcePixels, stream), "cudaMemsetAsync segmentation class map"))
@@ -864,136 +645,31 @@ namespace VisionInference::Detail
 			return Status::ExecutionFailed;
 		}
 
-		// 같은 stream이므로 검증이 끝난 뒤 후보 선택을 수행한다.
-		// selectedCount는 커널 내부에서 초기화한다.
-		// score 가 높은 순서로 정렬한 후보 index array 를 반환
-		if (!CheckCuda(
-		        LaunchSegmentationSelectCandidates(
-		            predictions,
-		            m_candidateCount,
-		            rowSize,
-		            segmentation->scoreThreshold,
-		            segmentation->maxInstances,
-		            error,
-		            candidates, // 출력 후보 index
-		            selectedCount, // 출력 후보 수량
-		            stream),
-		        "LaunchSegmentationSelectCandidates"))
-		{
-			return Status::ExecutionFailed;
-		}
-
-		// D2H 메모리 복사해서 GPU 에서 계산된 수량을 읽어야하므로 동기화 수행 필요.
-		// 선택된 후보 수만큼만 마스크 커널을 실행하려고, 커널 호출 비용을 줄이기 위해 필요함.
 		std::int32_t count = 0;
-		const auto copyStatus = cudaMemcpyAsync(&count, selectedCount, sizeof(count), cudaMemcpyDeviceToHost, stream);
-		const auto syncStatus = cudaStreamSynchronize(stream);
-		const bool copied = CheckCuda(copyStatus, "segmentation selected count download");
-		const bool synchronized = CheckCuda(syncStatus, "segmentation selected count synchronization");
-		if (!copied || !synchronized)
+		const auto selection = SelectCandidatesGpu(predictions, rowSize, *segmentation, error, stream, count);
+		if (selection != Status::Ok)
 		{
-			return Status::ExecutionFailed;
+			return selection;
 		}
 
-		if (count < 0 || static_cast<std::size_t>(count) > candidateLimit)
-		{
-			return Status::PostprocessFailed;
-		}
-
-		// 선택된 객체를 하나씩 꺼내서, 그 객체의 마스크를 만들고 최종 클래스 맵에 합친다.
-		// 선택되지 않은 후보의 마스크 계산·확대·병합은 등록하지 않는다.
-		const auto selectedLimit = static_cast<std::size_t>(count);
-		for (std::size_t ordinal = 0; ordinal < selectedLimit; ++ordinal)
-		{
-			// 정렬된 후보 목록의 ordinal번째 객체 마스크를 계산한다.
-			if (!CheckCuda(
-			        LaunchSegmentationCalculateMask(
-			            predictions,
-			            m_candidateCount,
-			            rowSize,
-			            prototypes,
-			            maskPixels,
-			            candidates,
-			            selectedCount,
-			            ordinal,
-			            mask,
-			            error,
-			            stream),
-			        "LaunchSegmentationCalculateMask"))
-			{
-				return Status::ExecutionFailed;
-			}
-
-			// 확대가 필요 없으면 prototype 해상도의 마스크를 그대로 사용한다.
-			const float* workingMask = mask;
-
-			if (needsExpansion)
-			{
-				// 필요 시 패딩 경계를 정수 좌표로 표현할 수 있는 크기까지 확대한다.
-				if (!CheckCuda(
-				        LaunchSegmentationResizeMask(
-				            mask,
-				            m_maskWidth,
-				            m_maskHeight,
-				            expandedMask,
-				            workingSize.width,
-				            workingSize.height,
-				            selectedCount,
-				            ordinal,
-				            error,
-				            stream),
-				        "LaunchSegmentationResizeMask"))
-				{
-					return Status::ExecutionFailed;
-				}
-
-				workingMask = expandedMask;
-			}
-
-			// 최종 클래스 맵에 해당 객체의 영역을 기록.
-			// 패딩 제거·원본 좌표 보간·임계값 적용을 수행하며 클래스 맵에 합친다.
-			// 이때, 더 높은 후보 점수가 가진 후보로 덮어 씌어진다.
-			if (!CheckCuda(
-			        LaunchSegmentationMergeMask(
-			            predictions,
-			            m_candidateCount,
-			            rowSize,
-			            candidates,
-			            selectedCount,
-			            ordinal,
-			            workingMask,
-			            workingSize.width,
-			            workingSize.height,
-			            contentRect.x,
-			            contentRect.y,
-			            contentRect.width,
-			            contentRect.height,
-			            sourceSize.width,
-			            sourceSize.height,
-			            letterbox.m_padLeft,
-			            letterbox.m_padTop,
-			            letterbox.m_scaleX,
-			            letterbox.m_scaleY,
-			            logitThreshold,
-			            classMap,
-			            error,
-			            stream),
-			        "LaunchSegmentationMergeMask"))
-			{
-				return Status::ExecutionFailed;
-			}
-		}
-
-		// GPU 작업 등록이 끝났다는 의미이며, 완료 대기는 호출자가 수행한다.
-		return Status::Ok;
+		return GenerateMasksGpu(
+			predictions,
+			prototypes,
+			sourceSize,
+			workingSize,
+			contentRect,
+			segmentation->maskThreshold,
+			count,
+			slot,
+			stream);
 	}
 
 	Status SegmentationTask::Download(
-	    std::span<TensorBuffer> outputs,
-	    cv::Size sourceSize,
-	    TaskResult& result,
-	    cudaStream_t stream,
-	    const OutputSlot& slot) const noexcept
+		std::span<TensorBuffer> outputs,
+		cv::Size sourceSize,
+		TaskResult& result,
+		cudaStream_t stream,
+		const OutputSlot& slot) const noexcept
 	{
 		// GPU 작업 공간은 GPU 후처리 모드에서만 생성한다.
 		if (!m_gpu)
@@ -1006,10 +682,7 @@ namespace VisionInference::Detail
 			return Status::InvalidArgument;
 		}
 
-		cv::Size workingSize;
-		cv::Rect contentRect;
-
-		const Status regionStatus = CalculateMaskRegion(sourceSize, workingSize, contentRect);
+		const auto regionStatus = ValidateSourceSize(sourceSize);
 
 		if (regionStatus != Status::Ok)
 		{
@@ -1017,11 +690,11 @@ namespace VisionInference::Detail
 		}
 
 		const std::size_t pixelCount =
-		    static_cast<std::size_t>(sourceSize.width) * static_cast<std::size_t>(sourceSize.height);
+			static_cast<std::size_t>(sourceSize.width) * static_cast<std::size_t>(sourceSize.height);
 
 		if (slot.m_buffer.Data() == nullptr || slot.m_buffer.SizeBytes() < pixelCount ||
-		    slot.m_error.Data() == nullptr || slot.m_error.SizeBytes() < sizeof(std::int32_t) ||
-		    result.m_segmentation.capacity() < pixelCount)
+			slot.m_error.Data() == nullptr || slot.m_error.SizeBytes() < sizeof(std::int32_t) ||
+			result.m_segmentation.capacity() < pixelCount)
 		{
 			return Status::ResourcePreparationFailed;
 		}
@@ -1079,74 +752,184 @@ namespace VisionInference::Detail
 		return Status::Ok;
 	}
 
-	bool SegmentationTask::CalculateLetterbox(int sourceWidth, int sourceHeight, LetterboxInfo& info) const noexcept
+	Status SegmentationTask::SelectCandidatesGpu(
+		const float* predictions,
+		std::size_t rowSize,
+		const SegmentationOptions& options,
+		std::int32_t* error,
+		cudaStream_t stream,
+		std::int32_t& count) const noexcept
 	{
-		if (sourceWidth <= 0 || sourceHeight <= 0 || m_targetWidth <= 0 || m_targetHeight <= 0)
+		auto* candidates = static_cast<std::int32_t*>(m_gpu->m_candidates.Data());
+		auto* selectedCount = static_cast<std::int32_t*>(m_gpu->m_candidateCount.Data());
+		// 실제 선택 수는 GPU에 있으므로 CPU에서는 처리 가능한 상한을 사용한다.
+		const std::size_t candidateLimit = options.maxInstances == 0 ? m_candidateCount : options.maxInstances;
+
+		// 같은 stream이므로 검증이 끝난 뒤 후보 선택을 수행한다.
+		// selectedCount는 커널 내부에서 초기화한다.
+		// score 가 높은 순서로 정렬한 후보 index array 를 반환
+		if (!CheckCuda(
+		        LaunchSegmentationSelectCandidates(
+		            predictions,
+		            m_candidateCount,
+		            rowSize,
+		            options.scoreThreshold,
+		            options.maxInstances,
+		            error,
+		            candidates,    // 출력 후보 index
+		            selectedCount, // 출력 후보 수량
+		            stream),
+		        "LaunchSegmentationSelectCandidates"))
 		{
-			return false;
+			return Status::ExecutionFailed;
 		}
 
-		LetterboxInfo calculated;
-
-		const double scale = (std::min)(static_cast<double>(m_targetWidth) / sourceWidth,
-		    static_cast<double>(m_targetHeight) / sourceHeight);
-
-		// 정확히 절반이면 짝수 쪽으로 반올림
-		const auto roundToEven = [](double value) noexcept
+		// D2H 메모리 복사해서 GPU 에서 계산된 수량을 읽어야하므로 동기화 수행 필요.
+		// 선택된 후보 수만큼만 마스크 커널을 실행하려고, 커널 호출 비용을 줄이기 위해 필요함.
+		count = 0;
+		const auto copyStatus = cudaMemcpyAsync(&count, selectedCount, sizeof(count), cudaMemcpyDeviceToHost, stream);
+		const auto syncStatus = cudaStreamSynchronize(stream);
+		const bool copied = CheckCuda(copyStatus, "segmentation selected count download");
+		const bool synchronized = CheckCuda(syncStatus, "segmentation selected count synchronization");
+		if (!copied || !synchronized)
 		{
-			// 실수 내림 계산
-			// 2.5 -> 2.0, 2.3 -> 2.0, 2.7->2.0
-			const double lower = std::floor(value);
+			return Status::ExecutionFailed;
+		}
 
-			// 소수점 부분
-			const double fraction = value - lower;
+		if (count < 0 || static_cast<std::size_t>(count) > candidateLimit)
+		{
+			return Status::PostprocessFailed;
+		}
 
-			if (fraction < 0.5)
+		return Status::Ok;
+	}
+
+	Status SegmentationTask::GenerateMasksGpu(
+		const float* predictions,
+		const float* prototypes,
+		cv::Size sourceSize,
+		cv::Size workingSize,
+		cv::Rect contentRect,
+		float maskThreshold,
+		std::int32_t count,
+		OutputSlot& slot,
+		cudaStream_t stream) const noexcept
+	{
+		const auto rowSize = static_cast<std::size_t>(PredictionColumn::MaskBegin) + m_maskChannels;
+		const auto maskPixels = static_cast<std::size_t>(m_maskWidth) * m_maskHeight;
+		const bool needsExpansion = workingSize.width != m_maskWidth || workingSize.height != m_maskHeight;
+		auto* error = static_cast<std::int32_t*>(slot.m_error.Data());
+		auto* classMap = static_cast<std::uint8_t*>(slot.m_buffer.Data());
+		auto* candidates = static_cast<std::int32_t*>(m_gpu->m_candidates.Data());
+		auto* selectedCount = static_cast<std::int32_t*>(m_gpu->m_candidateCount.Data());
+		LetterboxInfo letterbox;
+
+		if (!CalculateLetterbox(sourceSize.width, sourceSize.height, letterbox, m_targetWidth, m_targetHeight))
+		{
+			return Status::InvalidArgument;
+		}
+
+		// 픽셀별 sigmoid 계산을 피하기 위해 임계값을 logit으로 변환한다.
+		const double threshold = maskThreshold;
+		const double logitThreshold = std::log(threshold / (1.0 - threshold));
+
+		// 모델 출력 크기와 동일한 크기의 재사용 버퍼
+		auto* mask = static_cast<float*>(m_gpu->m_mask.Data());
+		auto* expandedMask = static_cast<float*>(m_gpu->m_expandedMask.Data());
+
+		// 선택된 객체를 하나씩 꺼내서, 그 객체의 마스크를 만들고 최종 클래스 맵에 합친다.
+		// 선택되지 않은 후보의 마스크 계산·확대·병합은 등록하지 않는다.
+		const auto selectedLimit = static_cast<std::size_t>(count);
+		for (std::size_t ordinal = 0; ordinal < selectedLimit; ++ordinal)
+		{
+			// 정렬된 후보 목록의 ordinal번째 객체 마스크를 계산한다.
+			if (!CheckCuda(
+			        LaunchSegmentationCalculateMask(
+			            predictions,
+			            m_candidateCount,
+			            rowSize,
+			            prototypes,
+			            maskPixels,
+			            candidates,
+			            selectedCount,
+			            ordinal,
+			            mask,
+			            error,
+			            stream),
+			        "LaunchSegmentationCalculateMask"))
 			{
-				return lower;
+				return Status::ExecutionFailed;
 			}
 
-			if (fraction > 0.5)
+			// 확대가 필요 없으면 prototype 해상도의 마스크를 그대로 사용한다.
+			const float* workingMask = mask;
+
+			if (needsExpansion)
 			{
-				return lower + 1.0;
+				// 필요 시 패딩 경계를 정수 좌표로 표현할 수 있는 크기까지 확대한다.
+				if (!CheckCuda(
+				        LaunchSegmentationResizeMask(
+				            mask,
+				            m_maskWidth,
+				            m_maskHeight,
+				            expandedMask,
+				            workingSize.width,
+				            workingSize.height,
+				            selectedCount,
+				            ordinal,
+				            error,
+				            stream),
+				        "LaunchSegmentationResizeMask"))
+				{
+					return Status::ExecutionFailed;
+				}
+
+				workingMask = expandedMask;
 			}
 
-			// lower 가 짝수이면 아래쪽 짝수, 홀수이면 위쪽 짝수 반환
-			// 2.5 -> lower = 2.0 -> 2.0 반환
-			// 3.5 -> lower = 3.0 -> 4.0 반환
-			const bool lowerIsEven = lower == 2.0 * std::floor(lower / 2.0);
+			// 최종 클래스 맵에 해당 객체의 영역을 기록.
+			// 패딩 제거·원본 좌표 보간·임계값 적용을 수행하며 클래스 맵에 합친다.
+			// 높은 점수의 후보가 먼저 기록한 픽셀은 유지한다.
+			if (!CheckCuda(
+			        LaunchSegmentationMergeMask(
+			            predictions,
+			            m_candidateCount,
+			            rowSize,
+			            candidates,
+			            selectedCount,
+			            ordinal,
+			            workingMask,
+			            workingSize.width,
+			            workingSize.height,
+			            contentRect.x,
+			            contentRect.y,
+			            contentRect.width,
+			            contentRect.height,
+			            sourceSize.width,
+			            sourceSize.height,
+			            letterbox.m_padLeft,
+			            letterbox.m_padTop,
+			            letterbox.m_scaleX,
+			            letterbox.m_scaleY,
+			            logitThreshold,
+			            classMap,
+			            error,
+			            stream),
+			        "LaunchSegmentationMergeMask"))
+			{
+				return Status::ExecutionFailed;
+			}
+		}
 
-			return lowerIsEven ? lower : lower + 1.0;
-		};
-
-		const double resizedWidth = roundToEven(static_cast<double>(sourceWidth) * scale);
-		const double resizedHeight = roundToEven(static_cast<double>(sourceHeight) * scale);
-
-		calculated.m_resizedWidth = static_cast<int>(std::clamp(resizedWidth, 1.0, static_cast<double>(m_targetWidth)));
-		calculated.m_resizedHeight =
-		    static_cast<int>(std::clamp(resizedHeight, 1.0, static_cast<double>(m_targetHeight)));
-
-		// resize의 정수 반올림을 반영하여 실제 축별 비율로 복원한다.
-		calculated.m_scaleX = static_cast<double>(calculated.m_resizedWidth) / sourceWidth;
-		calculated.m_scaleY = static_cast<double>(calculated.m_resizedHeight) / sourceHeight;
-
-		const int horizontalPadding = m_targetWidth - calculated.m_resizedWidth;
-		const int verticalPadding = m_targetHeight - calculated.m_resizedHeight;
-
-		// 홀수 패딩의 나머지 한 픽셀은 오른쪽 또는 아래쪽으로 둔다.
-		calculated.m_padLeft = horizontalPadding / 2;
-		calculated.m_padTop = verticalPadding / 2;
-
-		info = calculated;
-
-		return true;
+		// GPU 작업 등록이 끝났다는 의미이며, 완료 대기는 호출자가 수행한다.
+		return Status::Ok;
 	}
 
 	Status SegmentationTask::SelectCandidates(
-	    std::span<const TensorBuffer> outputs,
-	    const InferenceOptions& options,
-	    std::size_t imageIndex,
-	    std::vector<std::size_t>& selected) const noexcept
+		std::span<const TensorBuffer> outputs,
+		const InferenceOptions& options,
+		std::size_t imageIndex,
+		std::vector<std::size_t>& selected) const noexcept
 	{
 		selected.clear();
 
@@ -1158,7 +941,7 @@ namespace VisionInference::Detail
 		}
 
 		if (outputs.size() != 2 || m_predictionIndex >= outputs.size() || m_prototypeIndex >= outputs.size() ||
-		    m_predictionIndex == m_prototypeIndex)
+			m_predictionIndex == m_prototypeIndex)
 		{
 			return Status::InvalidArgument;
 		}
@@ -1173,19 +956,19 @@ namespace VisionInference::Detail
 
 		// Configure에서 확인한 prediction 구조와 일치하는지 검사한다.
 		if (prediction.DataType() != nvinfer1::DataType::kFLOAT || predictionShape.nbDims != 3 ||
-		    predictionShape.d[PredictionAxis::Batch] <= 0 ||
-		    imageIndex >= static_cast<std::size_t>(predictionShape.d[PredictionAxis::Batch]) ||
-		    predictionShape.d[PredictionAxis::Candidates] != static_cast<std::int64_t>(m_candidateCount) ||
-		    predictionShape.d[PredictionAxis::Fields] != fieldCount)
+			predictionShape.d[PredictionAxis::Batch] <= 0 ||
+			imageIndex >= static_cast<std::size_t>(predictionShape.d[PredictionAxis::Batch]) ||
+			predictionShape.d[PredictionAxis::Candidates] != static_cast<std::int64_t>(m_candidateCount) ||
+			predictionShape.d[PredictionAxis::Fields] != fieldCount)
 		{
 			return Status::InvalidArgument;
 		}
 
 		// Prototype은 [N, maskChannels, maskHeight, maskWidth]다.
 		if (prototype.DataType() != nvinfer1::DataType::kFLOAT || prototypeShape.nbDims != 4 ||
-		    prototypeShape.d[TensorAxis::Batch] != predictionShape.d[PredictionAxis::Batch] ||
-		    prototypeShape.d[TensorAxis::Channels] != m_maskChannels ||
-		    prototypeShape.d[TensorAxis::Height] != m_maskHeight || prototypeShape.d[TensorAxis::Width] != m_maskWidth)
+			prototypeShape.d[TensorAxis::Batch] != predictionShape.d[PredictionAxis::Batch] ||
+			prototypeShape.d[TensorAxis::Channels] != m_maskChannels ||
+			prototypeShape.d[TensorAxis::Height] != m_maskHeight || prototypeShape.d[TensorAxis::Width] != m_maskWidth)
 		{
 			return Status::InvalidArgument;
 		}
@@ -1195,7 +978,7 @@ namespace VisionInference::Detail
 
 		// 원소 수는 TensorBuffer::SetInfo에서 shape를 기준으로 계산한다.
 		if (predictions.empty() || prototypes.empty() || predictions.size() != prediction.ElementsPerImage() ||
-		    prototypes.size() != prototype.ElementsPerImage())
+			prototypes.size() != prototype.ElementsPerImage())
 		{
 			return Status::ResourcePreparationFailed;
 		}
@@ -1221,7 +1004,7 @@ namespace VisionInference::Detail
 			const float classId = row[PredictionColumn::ClassId];
 
 			if (score < 0.0f || score > 1.0f || classId < 0.0f || classId >= static_cast<float>(m_classCount) ||
-			    std::floor(classId) != classId)
+				std::floor(classId) != classId)
 			{
 				return Status::PostprocessFailed;
 			}
@@ -1252,7 +1035,7 @@ namespace VisionInference::Detail
 
 				// 넓이나 높이가 없는 후보는 마스크를 만들지 않는다.
 				if (row[PredictionColumn::Right] <= row[PredictionColumn::Left] ||
-				    row[PredictionColumn::Bottom] <= row[PredictionColumn::Top])
+					row[PredictionColumn::Bottom] <= row[PredictionColumn::Top])
 				{
 					continue;
 				}
@@ -1261,21 +1044,20 @@ namespace VisionInference::Detail
 			}
 
 			std::sort(
-			    selected.begin(),
-			    selected.end(),
-			    [predictions, rowSize](std::size_t left, std::size_t right) noexcept
-			    {
-				    const float leftScore = predictions[left * rowSize + PredictionColumn::Score];
-				    const float rightScore = predictions[right * rowSize + PredictionColumn::Score];
+				selected.begin(),
+				selected.end(),
+				[predictions, rowSize](std::size_t left, std::size_t right) noexcept {
+					const float leftScore = predictions[left * rowSize + PredictionColumn::Score];
+					const float rightScore = predictions[right * rowSize + PredictionColumn::Score];
 
-				    if (leftScore != rightScore)
-				    {
-					    return leftScore > rightScore;
-				    }
+					if (leftScore != rightScore)
+					{
+						return leftScore > rightScore;
+					}
 
-				    // 동점이면 모델 출력의 원래 후보 순서를 유지한다.
-				    return left < right;
-			    });
+					// 동점이면 모델 출력의 원래 후보 순서를 유지한다.
+					return left < right;
+				});
 
 			// 높은 점수부터 정렬한 다음 요청한 개수로 제한한다.
 			if (segmentation->maxInstances != 0 && selected.size() > segmentation->maxInstances)
@@ -1300,9 +1082,9 @@ namespace VisionInference::Detail
 	}
 
 	Status SegmentationTask::CalculateMask(
-	    std::span<const float> coefficients,
-	    std::span<const float> prototypes,
-	    cv::Mat& mask) const noexcept
+		std::span<const float> coefficients,
+		std::span<const float> prototypes,
+		cv::Mat& mask) const noexcept
 	{
 		if (m_maskChannels <= 0 || m_maskWidth <= 0 || m_maskHeight <= 0)
 		{
@@ -1323,7 +1105,7 @@ namespace VisionInference::Detail
 		const std::size_t planeSize = width * height;
 
 		if (planeSize > maxSize / channels || coefficients.size() != channels ||
-		    prototypes.size() != planeSize * channels)
+			prototypes.size() != planeSize * channels)
 		{
 			return Status::InvalidArgument;
 		}
@@ -1372,19 +1154,15 @@ namespace VisionInference::Detail
 		}
 	}
 
-	Status SegmentationTask::RestoreMask(const cv::Mat& mask, cv::Size sourceSize, cv::Mat& restored) const noexcept
+	Status SegmentationTask::RestoreMask(
+		const cv::Mat& mask,
+		cv::Size sourceSize,
+		cv::Size workingSize,
+		cv::Rect contentRect,
+		cv::Mat& restored) const noexcept
 	{
-		cv::Size workingSize;
-		cv::Rect contentRect;
-		const Status status = CalculateMaskRegion(sourceSize, workingSize, contentRect);
-
-		if (status != Status::Ok)
-		{
-			return status;
-		}
-
 		if (mask.empty() || mask.dims != 2 || mask.type() != CV_32FC1 || mask.cols != m_maskWidth ||
-		    mask.rows != m_maskHeight)
+			mask.rows != m_maskHeight)
 		{
 			return Status::InvalidArgument;
 		}
@@ -1413,14 +1191,8 @@ namespace VisionInference::Detail
 		}
 	}
 
-	Status SegmentationTask::CalculateMaskRegion(
-	    cv::Size sourceSize, // 원본 이미지 크기
-	    cv::Size& workingSize, // 패딩 제거를 위해 사용할 중간 마스크 크기
-	    cv::Rect& contentRect) const noexcept // 중간 마스크에서 패딩을 제외한 실제 이미지 영역
+	Status SegmentationTask::ValidateSourceSize(cv::Size sourceSize) const noexcept
 	{
-		// 패딩 영역의 좌표를 정수 좌표로 만들기 위해 필요한 경우 객체별 중간 마스크를 확대(factor)한다.
-		// 정수인 경우 그대로 사용하고 패딩 좌표가 소수점이라면 최대공약수를 구해 필요한 배율로 확대한다.
-
 		if (m_maskWidth <= 0 || m_maskHeight <= 0 || m_targetWidth <= 0 || m_targetHeight <= 0 || m_maxPixels == 0)
 		{
 			return Status::ModelNotOpen;
@@ -1445,6 +1217,23 @@ namespace VisionInference::Detail
 			return Status::ResourceExhausted;
 		}
 
+		return Status::Ok;
+	}
+
+	Status SegmentationTask::CalculateMaskRegion(
+		cv::Size sourceSize,                  // 원본 이미지 크기
+		cv::Size& workingSize,                // 패딩 제거를 위해 사용할 중간 마스크 크기
+		cv::Rect& contentRect) const noexcept // 중간 마스크에서 패딩을 제외한 실제 이미지 영역
+	{
+		// 패딩 영역의 좌표를 정수 좌표로 만들기 위해 필요한 경우 객체별 중간 마스크를 확대(factor)한다.
+		// 정수인 경우 그대로 사용하고 패딩 좌표가 소수점이라면 최대공약수를 구해 필요한 배율로 확대한다.
+
+		const auto status = ValidateSourceSize(sourceSize);
+		if (status != Status::Ok)
+		{
+			return status;
+		}
+
 		int factor = 1;
 
 		// 모델입력과 모델 출력 마스크가 정수 배율을 가질 때에만 계산
@@ -1457,7 +1246,7 @@ namespace VisionInference::Detail
 			{
 				LetterboxInfo info;
 
-				if (!CalculateLetterbox(sourceSize.width, sourceSize.height, info))
+				if (!CalculateLetterbox(sourceSize.width, sourceSize.height, info, m_targetWidth, m_targetHeight))
 				{
 					return Status::InvalidArgument;
 				}
@@ -1480,52 +1269,24 @@ namespace VisionInference::Detail
 		const cv::Size calculatedSize(m_maskWidth * factor, m_maskHeight * factor);
 
 		const double scale = (std::min)(static_cast<double>(calculatedSize.width) / sourceSize.width,
-		    static_cast<double>(calculatedSize.height) / sourceSize.height);
-
-		// 정확히 절반이면 짝수 쪽으로 반올림
-		const auto roundToEven = [](double value) noexcept
-		{
-			// 실수 내림 계산
-			// 2.5 -> 2.0, 2.3 -> 2.0, 2.7->2.0
-			const double lower = std::floor(value);
-
-			// 소수점 부분
-			const double fraction = value - lower;
-
-			if (fraction < 0.5)
-			{
-				return lower;
-			}
-
-			if (fraction > 0.5)
-			{
-				return lower + 1.0;
-			}
-
-			// lower 가 짝수이면 아래쪽 짝수, 홀수이면 위쪽 짝수 반환
-			// 2.5 -> lower = 2.0 -> 2.0 반환
-			// 3.5 -> lower = 3.0 -> 4.0 반환
-			const bool lowerIsEven = lower == 2.0 * std::floor(lower / 2.0);
-
-			return lowerIsEven ? lower : lower + 1.0;
-		};
+		                                static_cast<double>(calculatedSize.height) / sourceSize.height);
 
 		// 패딩 영역을 제외한 실제 데이터 영역의 크기
 		const int contentWidth = static_cast<int>(std::clamp(
-		    roundToEven(static_cast<double>(sourceSize.width) * scale),
-		    1.0,
-		    static_cast<double>(calculatedSize.width)));
+			RoundToEven(static_cast<double>(sourceSize.width) * scale),
+			1.0,
+			static_cast<double>(calculatedSize.width)));
 
 		const int contentHeight = static_cast<int>(std::clamp(
-		    roundToEven(static_cast<double>(sourceSize.height) * scale),
-		    1.0,
-		    static_cast<double>(calculatedSize.height)));
+			RoundToEven(static_cast<double>(sourceSize.height) * scale),
+			1.0,
+			static_cast<double>(calculatedSize.height)));
 
 		const cv::Rect calculatedRect(
-		    (calculatedSize.width - contentWidth) / 2,
-		    (calculatedSize.height - contentHeight) / 2,
-		    contentWidth,
-		    contentHeight);
+			(calculatedSize.width - contentWidth) / 2,
+			(calculatedSize.height - contentHeight) / 2,
+			contentWidth,
+			contentHeight);
 
 		workingSize = calculatedSize;
 		contentRect = calculatedRect;
@@ -1541,7 +1302,7 @@ namespace VisionInference::Detail
 		}
 
 		if (m_candidateCount == 0 || m_maskWidth <= 0 || m_maskHeight <= 0 || m_targetWidth <= 0 ||
-		    m_targetHeight <= 0 || m_maxPixels == 0)
+			m_targetHeight <= 0 || m_maxPixels == 0)
 		{
 			return Status::ModelNotOpen;
 		}
@@ -1555,7 +1316,7 @@ namespace VisionInference::Detail
 
 		// 바이트 수를 계산하기 전에 곱셈 오버플로우를 확인한다.
 		if (maskWidth > maxSize / maskHeight || targetWidth > maxSize / targetHeight ||
-		    m_candidateCount > maxSize / sizeof(std::int32_t))
+			m_candidateCount > maxSize / sizeof(std::int32_t))
 		{
 			return Status::UnsupportedModel;
 		}
@@ -1574,9 +1335,9 @@ namespace VisionInference::Detail
 			auto resources = std::make_unique<GpuResources>();
 
 			if (!resources->m_candidates.Allocate(m_candidateCount * sizeof(std::int32_t), deviceId) ||
-			    !resources->m_candidateCount.Allocate(sizeof(std::int32_t), deviceId) ||
-			    !resources->m_mask.Allocate(maskPixels * sizeof(float), deviceId) ||
-			    !resources->m_expandedMask.Allocate(targetPixels * sizeof(float), deviceId))
+				!resources->m_candidateCount.Allocate(sizeof(std::int32_t), deviceId) ||
+				!resources->m_mask.Allocate(maskPixels * sizeof(float), deviceId) ||
+				!resources->m_expandedMask.Allocate(targetPixels * sizeof(float), deviceId))
 			{
 				return Status::ResourcePreparationFailed;
 			}

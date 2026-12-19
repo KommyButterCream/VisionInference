@@ -62,7 +62,7 @@ namespace VisionInference
 			return {};
 		}
 
-		return std::span<const ClassificationScore>{m_request->m_results[imageIndex].m_classification};
+		return std::span<const ClassificationScore>{ m_request->m_results[imageIndex].m_classification };
 	}
 
 	std::span<const DetectionBox> InferenceResult::Detection(std::size_t imageIndex) const noexcept
@@ -77,7 +77,7 @@ namespace VisionInference
 			return {};
 		}
 
-		return std::span<const DetectionBox>{m_request->m_results[imageIndex].m_detection};
+		return std::span<const DetectionBox>{ m_request->m_results[imageIndex].m_detection };
 	}
 
 	SegmentationMap InferenceResult::Segmentation(std::size_t imageIndex) const noexcept
@@ -120,7 +120,7 @@ namespace VisionInference
 		map.width = result.m_segmentationWidth;
 		map.height = result.m_segmentationHeight;
 		map.strideBytes = width;
-		map.pixels = std::span<const std::uint8_t>{result.m_segmentation};
+		map.pixels = std::span<const std::uint8_t>{ result.m_segmentation };
 
 		return map;
 	}

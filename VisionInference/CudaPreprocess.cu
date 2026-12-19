@@ -146,7 +146,7 @@ namespace VisionInference::Detail
 	}
 
 	// OBJ·SEG 입력에 사용할 BGR 이미지를 letterbox하고 정규화된 RGB 평면 텐서로 변환한다.
-	__global__ void DetectionPreprocessKernel(
+	__global__ void LetterboxPreprocessKernel(
 	    const unsigned char* source,
 	    std::size_t sourceStrideBytes,
 	    int sourceWidth,
@@ -310,7 +310,7 @@ namespace VisionInference::Detail
 		return cudaGetLastError();
 	}
 
-	cudaError_t LaunchDetectionPreprocess(
+	cudaError_t LaunchLetterboxPreprocess(
 	    const unsigned char* source,
 	    std::size_t sourceStrideBytes,
 	    int sourceWidth,
@@ -385,7 +385,7 @@ namespace VisionInference::Detail
 		const dim3 block(blockSide, blockSide);
 		const dim3 grid(gridWidth, gridHeight);
 
-		DetectionPreprocessKernel<<<grid, block, 0, stream>>>(
+		LetterboxPreprocessKernel<<<grid, block, 0, stream>>>(
 		    source,
 		    sourceStrideBytes,
 		    sourceWidth,

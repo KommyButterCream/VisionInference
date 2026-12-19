@@ -2,17 +2,17 @@
 
 #include "CudaPreprocess.cuh"
 
-#include <opencv2/core.hpp> // for cv::Mat, cv::Rect, cv::Size, cv::Point, cv::Vec3b, CV_8UC3
+#include <opencv2/core.hpp>    // for cv::Mat, cv::Rect, cv::Size, cv::Point, cv::Vec3b, CV_8UC3
 #include <opencv2/imgproc.hpp> // for cv::resize, cv::INTER_LINEAR
 
 #include <algorithm> // for std::min, std::sort
-#include <cmath> // for std::isfinite
-#include <cstddef> // for std::size_t
-#include <cstdint> // for std::int32_t, std::int64_t
-#include <limits> // for std::numeric_limits
-#include <new> // for std::bad_alloc
-#include <span> // for std::span
-#include <variant> // for std::get_if
+#include <cmath>     // for std::isfinite
+#include <cstddef>   // for std::size_t
+#include <cstdint>   // for std::int32_t, std::int64_t
+#include <limits>    // for std::numeric_limits
+#include <new>       // for std::bad_alloc
+#include <span>      // for std::span
+#include <variant>   // for std::get_if
 
 namespace VisionInference::Detail
 {
@@ -42,9 +42,9 @@ namespace VisionInference::Detail
 	}
 
 	Status ClassificationTask::Configure(
-	    std::span<const TensorBuffer> inputs,
-	    std::span<const TensorBuffer> outputs,
-	    const ModelOptions& options) noexcept
+		std::span<const TensorBuffer> inputs,
+		std::span<const TensorBuffer> outputs,
+		const ModelOptions& options) noexcept
 	{
 		m_targetSize = 0;
 		m_inputElementCount = 0;
@@ -56,8 +56,8 @@ namespace VisionInference::Detail
 		}
 
 		if ((options.preprocessBackend != ProcessingBackend::Cpu &&
-		        options.preprocessBackend != ProcessingBackend::Cuda) ||
-		    options.postprocessBackend != ProcessingBackend::Cpu)
+		     options.preprocessBackend != ProcessingBackend::Cuda) ||
+			options.postprocessBackend != ProcessingBackend::Cpu)
 		{
 			return Status::UnsupportedOption;
 		}
@@ -71,8 +71,8 @@ namespace VisionInference::Detail
 		const auto& output = outputs.front();
 
 		if (input.Name().empty() || output.Name().empty() || input.Name() == output.Name() ||
-		    input.DataType() != nvinfer1::DataType::kFLOAT || output.DataType() != nvinfer1::DataType::kFLOAT ||
-		    input.ElementCount() == 0 || output.ElementCount() == 0)
+			input.DataType() != nvinfer1::DataType::kFLOAT || output.DataType() != nvinfer1::DataType::kFLOAT ||
+			input.ElementCount() == 0 || output.ElementCount() == 0)
 		{
 			return Status::UnsupportedModel;
 		}
@@ -82,16 +82,16 @@ namespace VisionInference::Detail
 
 		// 현재 전처리는 단일 이미지의 [1, 3, S, S] 입력을 지원한다.
 		if (inputShape.nbDims != 4 || inputShape.d[InputAxis::Batch] != 1 || inputShape.d[InputAxis::Channels] != 3 ||
-		    inputShape.d[InputAxis::Height] <= 0 || inputShape.d[InputAxis::Height] != inputShape.d[InputAxis::Width] ||
-		    inputShape.d[InputAxis::Height] > (std::numeric_limits<int>::max)())
+			inputShape.d[InputAxis::Height] <= 0 || inputShape.d[InputAxis::Height] != inputShape.d[InputAxis::Width] ||
+			inputShape.d[InputAxis::Height] > (std::numeric_limits<int>::max)())
 		{
 			return Status::UnsupportedModel;
 		}
 
 		// 현재 후처리는 이미지 하나에 대한 [1, C] 점수를 읽는다.
 		if (outputShape.nbDims != 2 || outputShape.d[ClassificationAxis::BatchIndex] != 1 ||
-		    outputShape.d[ClassificationAxis::ClassIndex] <= 0 ||
-		    outputShape.d[ClassificationAxis::ClassIndex] > (std::numeric_limits<std::int32_t>::max)())
+			outputShape.d[ClassificationAxis::ClassIndex] <= 0 ||
+			outputShape.d[ClassificationAxis::ClassIndex] > (std::numeric_limits<std::int32_t>::max)())
 		{
 			return Status::UnsupportedModel;
 		}
@@ -109,10 +109,8 @@ namespace VisionInference::Detail
 		return m_classCount;
 	}
 
-	Status ClassificationTask::Preprocess(
-	    const cv::Mat& image,
-	    std::span<TensorBuffer> inputs,
-	    std::size_t imageIndex) const noexcept
+	Status ClassificationTask::Preprocess(const cv::Mat& image, std::span<TensorBuffer> inputs, std::size_t imageIndex)
+		const noexcept
 	{
 		if (m_targetSize <= 0 || m_inputElementCount == 0)
 		{
@@ -120,7 +118,7 @@ namespace VisionInference::Detail
 		}
 
 		if (image.empty() || image.dims != 2 || image.type() != CV_8UC3 || image.rows <= 0 || image.cols <= 0 ||
-		    image.step[0] < static_cast<std::size_t>(image.cols) * 3)
+			image.step[0] < static_cast<std::size_t>(image.cols) * 3)
 		{
 			return Status::InvalidArgument;
 		}
@@ -134,8 +132,8 @@ namespace VisionInference::Detail
 		const auto& shape = input.Shape();
 
 		if (input.DataType() != nvinfer1::DataType::kFLOAT || shape.nbDims != 4 || shape.d[InputAxis::Batch] <= 0 ||
-		    shape.d[InputAxis::Channels] != 3 || shape.d[InputAxis::Height] != m_targetSize ||
-		    shape.d[InputAxis::Width] != m_targetSize || input.ElementsPerImage() != m_inputElementCount)
+			shape.d[InputAxis::Channels] != 3 || shape.d[InputAxis::Height] != m_targetSize ||
+			shape.d[InputAxis::Width] != m_targetSize || input.ElementsPerImage() != m_inputElementCount)
 		{
 			return Status::InvalidArgument;
 		}
@@ -199,14 +197,16 @@ namespace VisionInference::Detail
 	}
 
 	Status ClassificationTask::PreprocessGpu(
-	    const unsigned char* source,
-	    std::size_t sourceStrideBytes,
-	    int sourceWidth,
-	    int sourceHeight,
-	    std::span<TensorBuffer> inputs,
-	    cudaStream_t stream,
-	    std::size_t imageIndex) const noexcept
+		const InputSlot& slot,
+		std::span<TensorBuffer> inputs,
+		cudaStream_t stream,
+		std::size_t imageIndex) const noexcept
 	{
+		const auto* source = static_cast<const unsigned char*>(slot.m_image.Data());
+		const int sourceWidth = slot.m_width;
+		const int sourceHeight = slot.m_height;
+		const auto sourceStrideBytes = slot.m_strideBytes;
+
 		if (m_targetSize <= 0 || m_inputElementCount == 0)
 		{
 			return Status::ModelNotOpen;
@@ -221,8 +221,8 @@ namespace VisionInference::Detail
 		const auto& shape = input.Shape();
 
 		if (input.DataType() != nvinfer1::DataType::kFLOAT || shape.nbDims != 4 || shape.d[InputAxis::Batch] <= 0 ||
-		    shape.d[InputAxis::Channels] != 3 || shape.d[InputAxis::Height] != m_targetSize ||
-		    shape.d[InputAxis::Width] != m_targetSize || input.ElementsPerImage() != m_inputElementCount)
+			shape.d[InputAxis::Channels] != 3 || shape.d[InputAxis::Height] != m_targetSize ||
+			shape.d[InputAxis::Width] != m_targetSize || input.ElementsPerImage() != m_inputElementCount)
 		{
 			return Status::InvalidArgument;
 		}
@@ -295,11 +295,11 @@ namespace VisionInference::Detail
 	}
 
 	Status ClassificationTask::Postprocess(
-	    std::span<const TensorBuffer> outputs,
-	    cv::Size sourceSize,
-	    const InferenceOptions& options,
-	    TaskResult& taskResult,
-	    std::size_t imageIndex) const noexcept
+		std::span<const TensorBuffer> outputs,
+		cv::Size sourceSize,
+		const InferenceOptions& options,
+		TaskResult& taskResult,
+		std::size_t imageIndex) const noexcept
 	{
 		taskResult.Clear();
 
@@ -326,9 +326,9 @@ namespace VisionInference::Detail
 		const auto& shape = output.Shape();
 
 		if (output.DataType() != nvinfer1::DataType::kFLOAT || shape.nbDims != 2 ||
-		    shape.d[ClassificationAxis::BatchIndex] <= 0 ||
-		    shape.d[ClassificationAxis::ClassIndex] != static_cast<std::int64_t>(m_classCount) ||
-		    output.ElementsPerImage() != m_classCount)
+			shape.d[ClassificationAxis::BatchIndex] <= 0 ||
+			shape.d[ClassificationAxis::ClassIndex] != static_cast<std::int64_t>(m_classCount) ||
+			output.ElementsPerImage() != m_classCount)
 		{
 			return Status::InvalidArgument;
 		}
@@ -362,23 +362,22 @@ namespace VisionInference::Detail
 			{
 				if (scores[index] >= threshold)
 				{
-					result.push_back(ClassificationScore{static_cast<std::int32_t>(index), scores[index]});
+					result.push_back(ClassificationScore{ static_cast<std::int32_t>(index), scores[index] });
 				}
 			}
 
 			std::sort(
-			    result.begin(),
-			    result.end(),
-			    [](const ClassificationScore& left, const ClassificationScore& right) noexcept
-			    {
-				    if (left.score != right.score)
-				    {
-					    return left.score > right.score;
-				    }
+				result.begin(),
+				result.end(),
+				[](const ClassificationScore& left, const ClassificationScore& right) noexcept {
+					if (left.score != right.score)
+					{
+						return left.score > right.score;
+					}
 
-				    // 동점이면 classId가 작은 후보를 먼저 둔다.
-				    return left.classId < right.classId;
-			    });
+					// 동점이면 classId가 작은 후보를 먼저 둔다.
+					return left.classId < right.classId;
+				});
 
 			return Status::Ok;
 		}
@@ -397,10 +396,10 @@ namespace VisionInference::Detail
 	}
 
 	bool ClassificationTask::CalculateResizeAndCrop(
-	    int sourceWidth,
-	    int sourceHeight,
-	    cv::Size& resizedSize,
-	    cv::Point& cropOrigin) const noexcept
+		int sourceWidth,
+		int sourceHeight,
+		cv::Size& resizedSize,
+		cv::Point& cropOrigin) const noexcept
 	{
 		if (sourceWidth <= 0 || sourceHeight <= 0 || m_targetSize <= 0)
 		{
@@ -419,11 +418,10 @@ namespace VisionInference::Detail
 			return false;
 		}
 
-		const auto centerOffset = [](int difference) noexcept
-		{
+		const auto centerOffset = [](int difference) noexcept {
 			const int half = difference / 2;
 
-			    // .5인 경우 가까운 짝수 정수로 반올림한다.
+			// .5인 경우 가까운 짝수 정수로 반올림한다.
 			return half + ((difference % 2 != 0 && half % 2 != 0) ? 1 : 0);
 		};
 

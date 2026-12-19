@@ -7,7 +7,6 @@
 #include <cstdint> // for std::int32_t, std::uint8_t
 #include <memory> // for std::shared_ptr
 #include <span> // for std::span
-#include <vector> // for std::vector
 
 namespace VisionInference
 {
@@ -44,42 +43,6 @@ namespace VisionInference
 
 		std::span<const std::uint8_t> pixels;
 	};
-
-	namespace Detail
-	{
-		struct TaskResult
-		{
-			// Classification
-			std::vector<ClassificationScore> m_classification;
-
-			// ObjectDetection
-			std::vector<DetectionBox> m_detection;
-
-			// Segmentation
-			std::vector<std::uint8_t> m_segmentation; // 최종 클래스 맵 메모리 소유
-			std::int32_t m_segmentationError = 0;     // 기존 일반 메모리 오류 상태
-			std::uint8_t* m_registeredMap = nullptr;  // CUDA에 등록한 원본 메모리 주소 보관
-			std::int32_t* m_pinnedError = nullptr;    // 	Pinned 메모리 오류 상태 주소
-			std::int32_t m_segmentationWidth = 0;
-			std::int32_t m_segmentationHeight = 0;
-
-			[[nodiscard]] std::int32_t& SegmentationError() noexcept
-			{
-				return m_pinnedError ? *m_pinnedError : m_segmentationError;
-			}
-
-			void Clear() noexcept
-			{
-				m_classification.clear();
-				m_detection.clear();
-
-				m_segmentation.clear();
-				SegmentationError() = 0;
-				m_segmentationWidth = 0;
-				m_segmentationHeight = 0;
-			}
-		};
-	}
 
 	class InferenceResult final
 	{

@@ -28,7 +28,7 @@ namespace VisionInference
 
 	InferenceResult InferenceSession::Inference(const cv::Mat& image, const InferenceOptions& options) noexcept
 	{
-		return Inference(std::span<const cv::Mat>{&image, 1}, options);
+		return Inference(std::span<const cv::Mat>{ &image, 1 }, options);
 	}
 
 	InferenceResult InferenceSession::Inference(
@@ -41,7 +41,7 @@ namespace VisionInference
 
 	RequestToken InferenceSession::InferenceAsync(const cv::Mat& image, const InferenceOptions& options) noexcept
 	{
-		return InferenceAsync(std::span<const cv::Mat>{&image, 1}, options);
+		return InferenceAsync(std::span<const cv::Mat>{ &image, 1 }, options);
 	}
 
 	RequestToken InferenceSession::InferenceAsync(

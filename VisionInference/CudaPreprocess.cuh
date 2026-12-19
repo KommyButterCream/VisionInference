@@ -22,7 +22,7 @@ namespace VisionInference::Detail
 
 	// source와 destination은 device 메모리
 	// resize와 padding을 적용한 RGB NCHW 텐서를 생성한다.
-	[[nodiscard]] cudaError_t LaunchDetectionPreprocess(
+	[[nodiscard]] cudaError_t LaunchLetterboxPreprocess(
 	    const unsigned char* source,
 	    std::size_t sourceStrideBytes,
 	    int sourceWidth,

@@ -19,6 +19,8 @@
     <ClInclude Include="Export.h" />
     <ClInclude Include="InferenceInstance.h" />
     <ClInclude Include="InferenceInterface.h" />
+    <ClInclude Include="Preprocess.h" />
+    <ClInclude Include="TensorRTResources.h" />
     <ClInclude Include="InferenceOptions.h" />
     <ClInclude Include="InferenceRequest.h" />
     <ClInclude Include="InferenceResult.h" />
@@ -32,6 +34,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Buffers.cpp" />
+    <ClCompile Include="Preprocess.cpp" />
     <ClCompile Include="ClassificationTask.cpp" />
     <ClCompile Include="DetectionTask.cpp" />
     <ClCompile Include="InferenceInstance.cpp" />

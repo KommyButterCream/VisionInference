@@ -222,7 +222,7 @@ namespace VisionInference::Detail
 		std::size_t index = 0;
 
 		{
-			std::lock_guard<std::mutex> lock{m_mutex};
+			std::lock_guard<std::mutex> lock{ m_mutex };
 
 			if (m_freeIndices.empty())
 			{

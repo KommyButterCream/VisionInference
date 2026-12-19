@@ -3,13 +3,13 @@
 #include "VisionInferenceConfig.h"
 #include "InferenceTypes.h"
 
-#include <NvInferRuntime.h> // for nvinfer1::Dims, nvinfer1::DataType
+#include <NvInferRuntime.h>   // for nvinfer1::Dims, nvinfer1::DataType
 #include <cuda_runtime_api.h> // for cudaError_t, cudaStream_t, cudaEvent_t
 
 #include <cstddef> // for std::size_t
-#include <span> // for std::span
-#include <string> // for std::string
-#include <vector> // for std::vector
+#include <span>    // for std::span
+#include <string>  // for std::string
+#include <vector>  // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -33,6 +33,11 @@ namespace VisionInference::Detail
 
 		// 소비 스트림에서 이후 작업이 이 이벤트의 완료를 기다리게 한다.
 		[[nodiscard]] bool Wait(cudaStream_t consumer) const noexcept;
+
+		[[nodiscard]] bool IsRecorded() const noexcept
+		{
+			return m_recorded;
+		}
 
 #if VI_ENABLE_GPU_TIMING
 		// 시작 event인 this부터 end까지의 시간을 구한다.
@@ -136,9 +141,10 @@ namespace VisionInference::Detail
 		[[nodiscard]] bool SetInfo(const char* name, const nvinfer1::Dims& shape, nvinfer1::DataType dataType);
 
 		[[nodiscard]] bool Allocate(
-		    int deviceId,
-		    HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable,
-		    std::size_t maxBatchSize = 1);
+			int deviceId,
+			HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable,
+			std::size_t maxBatchSize = 1,
+			bool allocateHost = true);
 
 		[[nodiscard]] bool SetBatchSize(std::size_t batchSize) noexcept;
 
@@ -183,7 +189,7 @@ namespace VisionInference::Detail
 		{
 			if (m_pinnedHost != nullptr)
 			{
-				return {m_pinnedHost, m_elementCount};
+				return { m_pinnedHost, m_elementCount };
 			}
 
 			if (m_host.empty())
@@ -191,14 +197,14 @@ namespace VisionInference::Detail
 				return {};
 			}
 
-			return {m_host.data(), m_elementCount};
+			return { m_host.data(), m_elementCount };
 		}
 
 		[[nodiscard]] std::span<const float> Host() const noexcept
 		{
 			if (m_pinnedHost != nullptr)
 			{
-				return {m_pinnedHost, m_elementCount};
+				return { m_pinnedHost, m_elementCount };
 			}
 
 			if (m_host.empty())
@@ -206,7 +212,7 @@ namespace VisionInference::Detail
 				return {};
 			}
 
-			return {m_host.data(), m_elementCount};
+			return { m_host.data(), m_elementCount };
 		}
 
 		// 현재 Batch에서 지정한 이미지 한 장의 Host 영역을 반환한다.
@@ -288,9 +294,31 @@ namespace VisionInference::Detail
 		std::size_t m_elementCount = 0;     // 현재 Batch 전체의 원소 수
 		std::size_t m_byteSize = 0;         // 현재 Batch의 실제 복사 크기(바이트)
 
-		std::vector<float> m_host; // Pageable 모드의 최대 Batch 저장 공간
+		std::vector<float> m_host;     // Pageable 모드의 최대 Batch 저장 공간
 		float* m_pinnedHost = nullptr; // Pinned 모드에서만 사용하는 Host 주소
 
 		DeviceBuffer m_device; // 최대 Batch를 담는 연속된 GPU 메모리
+	};
+	// GPU 전처리에 사용할 원본 BGR 이미지 저장소
+	struct InputSlot
+	{
+		DeviceBuffer m_image;          // 원본 BGR 이미지 GPU 메모리
+		CudaEvent m_uploaded;          // H2D 복사가 완료되는 지점
+		CudaEvent m_consumed;          // GPU 전처리가 원본 이미지 사용을 완료하는 지점
+		int m_width = 0;               // 	업로드한 이미지 너비
+		int m_height = 0;              // 	업로드한 이미지 높이
+		std::size_t m_strideBytes = 0; // GPU에 패딩 없이 저장한 한 행의 크기
+		[[nodiscard]] bool CreateEvents(int deviceId) noexcept;
+	};
+
+	// TensorRTResources가 소유하고 Task는 한 이미지의 처리 동안만 빌린다.
+	struct OutputSlot
+	{
+		DeviceBuffer m_buffer;  // GPU 후처리 최종 결과 데이터
+		DeviceBuffer m_error;   // GPU 후처리 오류 상태
+		CudaEvent m_processed;  // GPU 후처리 완료 Event
+		CudaEvent m_downloaded; // D2H 복사 완료 이벤트
+
+		[[nodiscard]] bool Allocate(std::size_t bytes, int deviceId, bool useEvents) noexcept;
 	};
 }

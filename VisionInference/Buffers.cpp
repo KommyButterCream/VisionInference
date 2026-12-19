@@ -1,13 +1,13 @@
 #include "Buffers.h"
 
 #include <algorithm> // for std::fill_n
-#include <cstddef> // for std::size_t
-#include <cstdint> // for std::int64_t, std::uint64_t
-#include <cstdio> // for std::fprintf, stderr
-#include <limits> // for std::numeric_limits
-#include <string> // for std::string
-#include <utility> // for std::move, std::swap
-#include <vector> // for std::vector
+#include <cstddef>   // for std::size_t
+#include <cstdint>   // for std::int32_t, std::int64_t, std::uint64_t
+#include <cstdio>    // for std::fprintf, stderr
+#include <limits>    // for std::numeric_limits
+#include <string>    // for std::string
+#include <utility>   // for std::move, std::swap
+#include <vector>    // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -114,7 +114,7 @@ namespace VisionInference::Detail
 		milliseconds = 0.0f;
 
 		if (!m_timingEnabled || !end.m_timingEnabled || m_event == nullptr || end.m_event == nullptr || !m_recorded ||
-		    !end.m_recorded || m_deviceId != end.m_deviceId)
+			!end.m_recorded || m_deviceId != end.m_deviceId)
 		{
 			return false;
 		}
@@ -147,10 +147,10 @@ namespace VisionInference::Detail
 		}
 
 		std::fprintf(
-		    stderr,
-		    "[VisionInference] %s failed: %s\n",
-		    operation != nullptr ? operation : "CUDA operation",
-		    cudaGetErrorString(status));
+			stderr,
+			"[VisionInference] %s failed: %s\n",
+			operation != nullptr ? operation : "CUDA operation",
+			cudaGetErrorString(status));
 
 		return false;
 	}
@@ -318,7 +318,7 @@ namespace VisionInference::Detail
 		}
 
 		if (name == nullptr || name[0] == '\0' || dataType != nvinfer1::DataType::kFLOAT || shape.nbDims <= 0 ||
-		    shape.nbDims > nvinfer1::Dims::MAX_DIMS)
+			shape.nbDims > nvinfer1::Dims::MAX_DIMS)
 		{
 			return false;
 		}
@@ -364,10 +364,14 @@ namespace VisionInference::Detail
 		return true;
 	}
 
-	bool TensorBuffer::Allocate(int deviceId, HostMemoryMode hostMemoryMode, std::size_t maxBatchSize)
+	bool TensorBuffer::Allocate(
+		int deviceId,
+		HostMemoryMode hostMemoryMode,
+		std::size_t maxBatchSize,
+		bool allocateHost)
 	{
 		if (deviceId < 0 || maxBatchSize == 0 || m_elementsPerImage == 0 || m_byteSize == 0 ||
-		    m_device.Data() != nullptr || !m_host.empty() || m_pinnedHost != nullptr)
+			m_device.Data() != nullptr || !m_host.empty() || m_pinnedHost != nullptr)
 		{
 			return false;
 		}
@@ -391,6 +395,11 @@ namespace VisionInference::Detail
 		}
 
 		const auto capacityBytes = capacityElements * sizeof(float);
+
+		if (!allocateHost)
+		{
+			return m_device.Allocate(capacityBytes, deviceId);
+		}
 
 		if (hostMemoryMode == HostMemoryMode::Pageable)
 		{
@@ -434,8 +443,8 @@ namespace VisionInference::Detail
 	bool TensorBuffer::SetBatchSize(std::size_t batchSize) noexcept
 	{
 		// 할당 용량을 먼저 확인하면 이후 두 곱셈도 범위를 넘지 않는다.
-		if (batchSize == 0 || m_elementsPerImage == 0 || (m_host.empty() && !m_pinnedHost) ||
-		    batchSize > CapacityBytes() / sizeof(float) / m_elementsPerImage)
+		if (batchSize == 0 || m_elementsPerImage == 0 || m_device.Data() == nullptr ||
+			batchSize > CapacityBytes() / sizeof(float) / m_elementsPerImage)
 		{
 			return false;
 		}
@@ -477,5 +486,20 @@ namespace VisionInference::Detail
 		m_elementsPerImage = 0;
 		m_elementCount = 0;
 		m_byteSize = 0;
+	}
+
+	bool InputSlot::CreateEvents(int deviceId) noexcept
+	{
+		return m_uploaded.Create(deviceId, false) && m_consumed.Create(deviceId, false);
+	}
+
+	bool OutputSlot::Allocate(std::size_t bytes, int deviceId, bool useEvents) noexcept
+	{
+		if (!m_buffer.Allocate(bytes, deviceId) || !m_error.Allocate(sizeof(std::int32_t), deviceId))
+		{
+			return false;
+		}
+
+		return !useEvents || (m_processed.Create(deviceId, false) && m_downloaded.Create(deviceId, false));
 	}
 }

@@ -6,13 +6,13 @@
 #include "RequestToken.h"
 
 #include <condition_variable> // for std::condition_variable
-#include <cstddef> // for std::size_t
-#include <filesystem> // for std::filesystem::path
-#include <memory> // for std::shared_ptr
-#include <mutex> // for std::mutex
-#include <span> // for std::span
-#include <thread> // for std::thread
-#include <vector> // for std::vector
+#include <cstddef>            // for std::size_t
+#include <filesystem>         // for std::filesystem::path
+#include <memory>             // for std::shared_ptr
+#include <mutex>              // for std::mutex
+#include <span>               // for std::span
+#include <thread>             // for std::thread
+#include <vector>             // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -37,13 +37,13 @@ namespace VisionInference::Detail
 		[[nodiscard]] Status Close() noexcept;
 
 		[[nodiscard]] RequestToken InferenceAsync(
-		    std::span<const cv::Mat> images,
-		    const InferenceOptions& options) noexcept;
+			std::span<const cv::Mat> images,
+			const InferenceOptions& options) noexcept;
 
 	private:
 		[[nodiscard]] Status CloseLocked() noexcept;
 
-		void WorkerLoop(bool overlapUpload, bool overlapDownload) noexcept;
+		void WorkerLoop(bool useInputStream, bool useOutputStream) noexcept;
 		void CompleteRequest(InferenceRequest& request, Status status) noexcept;
 		void FinishDownload(InferenceRequest& request) noexcept;
 

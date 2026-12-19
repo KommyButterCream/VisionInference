@@ -1,15 +1,15 @@
 #pragma once
 
-#include "InferenceResult.h"
+#include "InferenceRequest.h"
 #include "InferenceTypes.h"
 #include "InferenceOptions.h"
 
 #include <opencv2/core/mat.hpp> // for cv::Mat
 
-#include <cstddef> // for std::size_t
+#include <cstddef>    // for std::size_t
 #include <filesystem> // for std::filesystem::path
-#include <memory> // for std::unique_ptr
-#include <span> // for std::span
+#include <memory>     // for std::unique_ptr
+#include <span>       // for std::span
 
 namespace VisionInference::Detail
 {
@@ -54,11 +54,11 @@ namespace VisionInference::Detail
 		[[nodiscard]] bool HasExecutionFailed() const noexcept;
 
 		[[nodiscard]] Status Inference(
-		    std::span<const cv::Mat> images,
-		    const InferenceOptions& options,
-		    std::span<TaskResult> results,
-		    GpuTiming* timing = nullptr,
-		    std::span<const cv::Mat> nextImages = {}) noexcept;
+			std::span<const cv::Mat> images,
+			const InferenceOptions& options,
+			std::span<TaskResult> results,
+			GpuTiming* timing = nullptr,
+			std::span<const cv::Mat> nextImages = {}) noexcept;
 
 		[[nodiscard]] std::size_t ResultCapacity() const noexcept;
 
@@ -69,43 +69,45 @@ namespace VisionInference::Detail
 		friend class InferenceSessionImpl;
 
 		[[nodiscard]] Status BeginInference(
-		    std::span<const cv::Mat> images,
-		    const InferenceOptions& options,
-		    std::span<TaskResult> results,
-		    GpuTiming* timing,
-		    std::span<const cv::Mat> nextImages) noexcept;
+			std::span<const cv::Mat> images,
+			const InferenceOptions& options,
+			std::span<TaskResult> results,
+			GpuTiming* timing,
+			std::span<const cv::Mat> nextImages) noexcept;
 
 		[[nodiscard]] Status QueueDownload(
-		    std::span<const cv::Mat> images,
-		    const InferenceOptions& options,
-		    std::span<TaskResult> results,
-		    GpuTiming* timing) noexcept;
+			std::span<const cv::Mat> images,
+			const InferenceOptions& options,
+			std::span<TaskResult> results,
+			GpuTiming* timing) noexcept;
 
 		[[nodiscard]] Status FinishWithError(Status status) noexcept;
 
 		Status PrepareEngine(const std::filesystem::path& enginePath, int deviceId, TensorRTResources& resources);
 
 		// 업로드와 전처리는 같은 원본 슬롯을 사용한다.
+		[[nodiscard]] Status PrepareInputSlots(std::span<const cv::Mat> images) noexcept;
+		[[nodiscard]] bool Execute() noexcept;
 		[[nodiscard]] Status Upload(
-		    const cv::Mat& image,
-		    std::size_t slotIndex,
-		    std::size_t imageIndex,
-		    bool measure) noexcept;
+			const cv::Mat& image,
+			std::size_t slotIndex,
+			std::size_t imageIndex,
+			bool measure) noexcept;
 
 		[[nodiscard]] Status Prefetch(std::span<const cv::Mat> nextImages) noexcept;
 
 		[[nodiscard]] Status Download(const cv::Mat& image, TaskResult& result, const OutputSlot& slot) noexcept;
 
 		[[nodiscard]] Status CompleteDownload(
-		    std::span<const cv::Mat> images,
-		    const InferenceOptions& options,
-		    std::span<TaskResult> results,
-		    GpuTiming* timing) noexcept;
+			std::span<const cv::Mat> images,
+			const InferenceOptions& options,
+			std::span<TaskResult> results,
+			GpuTiming* timing) noexcept;
 
 		[[nodiscard]] Status PreprocessUploadedImage(
-		    std::size_t slotIndex,
-		    std::size_t imageIndex,
-		    bool measure) noexcept;
+			std::size_t slotIndex,
+			std::size_t imageIndex,
+			bool measure) noexcept;
 
 		[[nodiscard]] Status PrepareBatch(TensorRTResources& resources, const char* inputName) noexcept;
 

@@ -3,16 +3,16 @@
 #include "InferenceRequest.h"
 #include "RequestPool.h"
 
-#include <cstddef> // for std::size_t
-#include <filesystem> // for std::filesystem::path
-#include <memory> // for std::shared_ptr
-#include <mutex> // for std::mutex, std::lock_guard, std::unique_lock
-#include <new> // for std::bad_alloc
-#include <span> // for std::span
+#include <cstddef>      // for std::size_t
+#include <filesystem>   // for std::filesystem::path
+#include <memory>       // for std::shared_ptr
+#include <mutex>        // for std::mutex, std::lock_guard, std::unique_lock
+#include <new>          // for std::bad_alloc
+#include <span>         // for std::span
 #include <system_error> // for std::system_error
-#include <thread> // for std::thread
-#include <utility> // for std::move
-#include <vector> // for std::vector
+#include <thread>       // for std::thread
+#include <utility>      // for std::move
+#include <vector>       // for std::vector
 
 namespace VisionInference::Detail
 {
@@ -41,14 +41,14 @@ namespace VisionInference::Detail
 		{
 			// 0은 배경이므로 8비트 클래스 맵은 최대 255클래스를 표현한다.
 			if (options.segmentationClassCount <= 0 || options.segmentationClassCount > 255 ||
-			    options.segmentationMaxPixels == 0)
+				options.segmentationMaxPixels == 0)
 			{
 				return Status::InvalidArgument;
 			}
 		}
 
 		const std::size_t requestCapacity =
-		    options.requestCapacity == 0 ? options.maxPendingRequests : options.requestCapacity;
+			options.requestCapacity == 0 ? options.maxPendingRequests : options.requestCapacity;
 
 		if (requestCapacity < options.maxPendingRequests)
 		{
@@ -65,9 +65,7 @@ namespace VisionInference::Detail
 			}
 
 			// SEG는 모델 후보 수가 아니라 반환 클래스 맵의 최대 픽셀 수를 확보한다.
-			const std::size_t resultCapacity = options.taskKind == TaskKind::Segmentation
-			                                       ? options.segmentationMaxPixels
-			                                       : m_instance.ResultCapacity();
+			const std::size_t resultCapacity = m_instance.ResultCapacity();
 
 			if (resultCapacity == 0)
 			{
@@ -77,12 +75,12 @@ namespace VisionInference::Detail
 			}
 
 			auto pool = RequestPool::Create(
-			    requestCapacity,
-			    options.taskKind,
-			    resultCapacity,
-			    options.maxBatchSize,
-			    options.resultBufferBudgetBytes,
-			    options.UsesOutputStream());
+				requestCapacity,
+				options.taskKind,
+				resultCapacity,
+				options.maxBatchSize,
+				options.resultBufferBudgetBytes,
+				options.UsesOutputStream());
 
 			if (!pool)
 			{
@@ -106,10 +104,10 @@ namespace VisionInference::Detail
 				m_stopping = false;
 
 				m_worker = std::thread(
-				    &InferenceSessionImpl::WorkerLoop,
-				    this,
-				    options.UsesInputStream(),
-				    options.UsesOutputStream());
+					&InferenceSessionImpl::WorkerLoop,
+					this,
+					options.UsesInputStream(),
+					options.UsesOutputStream());
 
 				m_accepting = true;
 			}
@@ -145,8 +143,8 @@ namespace VisionInference::Detail
 	}
 
 	RequestToken InferenceSessionImpl::InferenceAsync(
-	    std::span<const cv::Mat> images,
-	    const InferenceOptions& options) noexcept
+		std::span<const cv::Mat> images,
+		const InferenceOptions& options) noexcept
 	{
 		RequestToken token;
 
@@ -250,7 +248,7 @@ namespace VisionInference::Detail
 	Status InferenceSessionImpl::CloseLocked() noexcept
 	{
 		{
-			std::lock_guard<std::mutex> queueLock{m_queueMutex};
+			std::lock_guard<std::mutex> queueLock{ m_queueMutex };
 
 			m_accepting = false;
 			m_stopping = true;
@@ -268,7 +266,7 @@ namespace VisionInference::Detail
 		std::shared_ptr<RequestPool> retiredPool;
 
 		{
-			std::lock_guard<std::mutex> queueLock{m_queueMutex};
+			std::lock_guard<std::mutex> queueLock{ m_queueMutex };
 
 			std::vector<std::shared_ptr<InferenceRequest>>().swap(m_queue);
 
@@ -287,11 +285,10 @@ namespace VisionInference::Detail
 		return status;
 	}
 
-	void InferenceSessionImpl::WorkerLoop(bool overlapUpload, bool overlapDownload) noexcept
+	void InferenceSessionImpl::WorkerLoop(bool useInputStream, bool useOutputStream) noexcept
 	{
 		// 큐 잠금 안에서만 호출한다. pending은 실제 완료 시점까지 유지한다.
-		const auto dequeue = [this]() noexcept
-		{
+		const auto dequeue = [this]() noexcept {
 			auto item = std::move(m_queue[m_head]);
 			if (++m_head == m_queue.size())
 			{
@@ -303,9 +300,9 @@ namespace VisionInference::Detail
 		};
 
 		// previous는 next를 확보했을 때만 남기므로 복사 완료를 기다리며 큐에서 잠들지 않는다.
-		std::shared_ptr<InferenceRequest> previous;
+		std::shared_ptr<InferenceRequest> downloadingRequest;
 		// 선행 업로드를 위해 확보한 다음 요청
-		std::shared_ptr<InferenceRequest> next;
+		std::shared_ptr<InferenceRequest> nextRequest;
 		for (;;)
 		{
 			// 현재 추론을 수행하는 요청
@@ -315,20 +312,15 @@ namespace VisionInference::Detail
 			{
 				std::unique_lock<std::mutex> queueLock(m_queueMutex);
 
-				if (next)
+				if (nextRequest)
 				{
 					// 확보된 것이 있으면 그것부터 처리한다.
 					// 종료 중에도 이미 확보한 요청부터 처리한다.
-					request = std::move(next);
+					request = std::move(nextRequest);
 				}
 				else
 				{
-					m_workAvailable.wait(
-					    queueLock,
-					    [this]
-					    {
-						    return m_stopping || m_queued > 0;
-					    });
+					m_workAvailable.wait(queueLock, [this] { return m_stopping || m_queued > 0; });
 
 					if (m_queued == 0)
 					{
@@ -340,24 +332,23 @@ namespace VisionInference::Detail
 
 				// 다음 요청이 도착할 때까지 현재 추론을 지연시키지 않는다.
 				failed = m_failed;
-				if (overlapUpload && !failed && !m_stopping && m_queued > 0)
+				if (useInputStream && !failed && !m_stopping && m_queued > 0)
 				{
-					// Queued Request 가 있으면 next 에 미리 준비해둔다.
-					next = dequeue();
+					// Queued Request 가 있으면 nextRequest 에 미리 준비해둔다.
+					nextRequest = dequeue();
 				}
 			}
 
 			// 슬롯의 예약 공간 중 실제 접수된 범위만 전달한다.
-			const auto images = std::span<const cv::Mat>{request->m_images}.first(request->m_batchSize);
-			const auto results = std::span<TaskResult>{request->m_results}.first(request->m_batchSize);
+			const auto images = request->Images();
+			const auto results = request->Results();
 
-			const auto nextImages =
-			    next ? std::span<const cv::Mat>{next->m_images}.first(next->m_batchSize) : std::span<const cv::Mat>{};
+			const auto nextImages = nextRequest ? nextRequest->Images() : std::span<const cv::Mat>{};
 
-			if (!overlapDownload)
+			if (!useOutputStream)
 			{
 				const auto status =
-				    failed ? Status::ExecutionFailed
+					failed ? Status::ExecutionFailed
 				           : m_instance.Inference(images, request->m_options, results, nullptr, nextImages);
 				CompleteRequest(*request, status);
 				continue;
@@ -367,10 +358,10 @@ namespace VisionInference::Detail
 			Status status = failed
 			                    ? Status::ExecutionFailed
 			                    : m_instance.BeginInference(images, request->m_options, results, nullptr, nextImages);
-			if (previous)
+			if (downloadingRequest)
 			{
-				FinishDownload(*previous);
-				previous.reset();
+				FinishDownload(*downloadingRequest);
+				downloadingRequest.reset();
 			}
 
 			if (status == Status::Ok)
@@ -384,9 +375,9 @@ namespace VisionInference::Detail
 			{
 				CompleteRequest(*request, status);
 			}
-			else if (next)
+			else if (nextRequest)
 			{
-				previous = std::move(request);
+				downloadingRequest = std::move(request);
 			}
 			else
 			{
@@ -424,8 +415,8 @@ namespace VisionInference::Detail
 
 	void InferenceSessionImpl::FinishDownload(InferenceRequest& request) noexcept
 	{
-		const auto images = std::span<const cv::Mat>{request.m_images}.first(request.m_batchSize);
-		const auto results = std::span<TaskResult>{request.m_results}.first(request.m_batchSize);
+		const auto images = request.Images();
+		const auto results = request.Results();
 		const auto status = m_instance.CompleteDownload(images, request.m_options, results, nullptr);
 		CompleteRequest(request, status);
 	}
