@@ -847,6 +847,12 @@ namespace VisionInference::Detail
 			return FinishWithError(Status::ExecutionFailed);
 		}
 
+		// 다음 요청 처리 중 스트림 오류가 확인되면 미완료 결과도 공개하지 않는다.
+		if (resources.executionFailed)
+		{
+			return Status::ExecutionFailed;
+		}
+
 #if VI_ENABLE_GPU_TIMING
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
 		const bool useGpuPostprocess = resources.postprocessBackend == ProcessingBackend::Cuda;

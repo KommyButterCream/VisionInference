@@ -159,13 +159,15 @@ namespace VisionInference::Detail
         }
 
         const Status status = m_instance.Close();
+        std::shared_ptr<RequestPool> retiredPool;
 
         {
             std::lock_guard<std::mutex> queueLock{ m_queueMutex };
 
             std::vector<std::shared_ptr<InferenceRequest>>().swap(m_queue);
 
-            m_pool.reset();
+            // 마지막 참조라면 큐 잠금을 벗어난 뒤 CUDA 메모리 등록을 해제한다.
+            retiredPool = std::move(m_pool);
 
             m_head = 0;
             m_tail = 0;

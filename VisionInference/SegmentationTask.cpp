@@ -1084,6 +1084,12 @@ namespace VisionInference::Detail
             return Status::PostprocessFailed;
         }
 
+        // 고정 메모리 등록은 풀 생성 시 확보한 주소에만 유효하다.
+        if (result.registeredMap && result.registeredMap != result.segmentation.data())
+        {
+            return Status::ResourcePreparationFailed;
+        }
+
         // 정상 오류 상태를 내려받기 전에는 성공으로 판정하지 않는다.
         result.SegmentationError() = 1;
 
