@@ -1,4 +1,7 @@
 #include "RequestPool.h"
+#include "Buffers.h"
+
+#include <cuda_runtime_api.h> // for cudaHostRegister, cudaHostRegisterDefault, cudaHostUnregister, cudaMallocHost, cudaFreeHost
 
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::int32_t, std::uint8_t
@@ -9,14 +12,40 @@
 
 namespace VisionInference::Detail
 {
+    RequestPool::~RequestPool() noexcept
+    {
+        // 부분 생성 실패 시에도 등록에 성공한 주소만 vector 소멸 전에 해제한다.
+        if (!m_pinnedErrors)
+        {
+            return;
+        }
+
+        for (auto& request : m_requests)
+        {
+            for (auto& result : request.results)
+            {
+                if (result.registeredMap)
+                {
+                    static_cast<void>(CheckCuda(
+                        cudaHostUnregister(result.registeredMap),
+                        "cudaHostUnregister SEG result"));
+                }
+            }
+        }
+
+        static_cast<void>(CheckCuda(cudaFreeHost(m_pinnedErrors), "cudaFreeHost SEG errors"));
+    }
+
     std::shared_ptr<RequestPool> RequestPool::Create(
         std::size_t capacity,
         TaskKind taskKind,
         std::size_t resultCapacity,
         std::size_t maxBatchSize,
-        std::size_t resultBufferBudgetBytes) noexcept
+        std::size_t resultBufferBudgetBytes,
+        bool pinSegmentation) noexcept
     {
-        if (capacity == 0 || resultCapacity == 0 || maxBatchSize == 0)
+        if (capacity == 0 || resultCapacity == 0 || maxBatchSize == 0 ||
+            (pinSegmentation && taskKind != TaskKind::Segmentation))
         {
             return nullptr;
         }
@@ -81,6 +110,26 @@ namespace VisionInference::Detail
         {
             auto pool = std::shared_ptr<RequestPool>(new RequestPool(capacity));
 
+            // 기존 예산은 결과 배열 기준이다. 오류 코드는 이미지마다 4바이트씩 별도 확보한다.
+            if (pinSegmentation)
+            {
+                const auto imageCount = capacity * maxBatchSize;
+                if (imageCount > maxSize / sizeof(std::int32_t))
+                {
+                    return nullptr;
+                }
+
+                void* errors = nullptr;
+                if (!CheckCuda(cudaMallocHost(&errors, imageCount * sizeof(std::int32_t)),
+                    "cudaMallocHost SEG errors"))
+                {
+                    return nullptr;
+                }
+
+                pool->m_pinnedErrors = static_cast<std::int32_t*>(errors);
+            }
+
+            std::size_t errorIndex = 0;
             std::size_t remainingBytes = budget;
 
             for (auto& request : pool->m_requests)
@@ -125,6 +174,23 @@ namespace VisionInference::Detail
                     }
 
                     remainingBytes -= reservedCount * elementBytes;
+
+                    if (pinSegmentation)
+                    {
+                        // 빈 vector의 data()는 유효 주소를 보장하지 않으므로 등록 전에 크기를 설정한다.
+                        auto& map = result.segmentation;
+                        map.resize(resultCapacity);
+
+                        if (!CheckCuda(cudaHostRegister(map.data(), resultCapacity, cudaHostRegisterDefault),
+                            "cudaHostRegister SEG result"))
+                        {
+                            return nullptr;
+                        }
+
+                        result.registeredMap = map.data();
+                        result.pinnedError = pool->m_pinnedErrors + errorIndex++;
+                        result.Clear();
+                    }
                 }
             }
 

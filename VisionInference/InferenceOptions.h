@@ -49,7 +49,18 @@ namespace VisionInference
 		BatchMode batchMode = BatchMode::Dynamic;
 
 		// OverlapUpload는 GPU 전처리에서 다음 요청의 원본 복사를 미리 등록한다.
+		// OverlapTransfer는 SEG의 CUDA 전후처리와 Pinned 메모리를 요구한다.
 		PipelineMode pipelineMode = PipelineMode::Sequential;
+
+		[[nodiscard]] bool UsesInputStream() const noexcept
+		{
+			return pipelineMode == PipelineMode::OverlapUpload || UsesOutputStream();
+		}
+
+		[[nodiscard]] bool UsesOutputStream() const noexcept
+		{
+			return pipelineMode == PipelineMode::OverlapTransfer;
+		}
 	};
 
 	struct ClassificationOptions

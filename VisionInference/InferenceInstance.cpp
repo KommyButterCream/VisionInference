@@ -99,22 +99,26 @@ namespace VisionInference::Detail
 		bool executionFailed = false;
 		bool dynamicBatch = false; // 엔진 입력의 첫 차원이 동적인지 여부
 		BatchMode batchMode = BatchMode::Dynamic;
-		PipelineMode pipelineMode = PipelineMode::Sequential;
+		bool useInputStream = false;
+		bool useOutputStream = false;
 		std::size_t maxBatchSize = 1;     // 세션이 허용하는 이미지 수 상한
 		std::size_t currentBatchSize = 1; // Context와 텐서에 적용된 이미지 수
 
 		std::unique_ptr<nvinfer1::IRuntime> runtime;
 		std::unique_ptr<nvinfer1::ICudaEngine> engine;
 
-		CudaStream stream;
 		CudaStream inputStream;
+		CudaStream inferenceStream;
+		CudaStream outputStream;
 
 		[[nodiscard]] bool SynchronizeStreams() const noexcept
 		{
-			// 한쪽이 실패해도 다른 스트림의 작업 완료를 확인한다.
+			// 한 스트림이 실패해도 나머지 스트림의 완료를 확인한다.
 			const bool inputDone = inputStream.Synchronize();
-			const bool computeDone = stream.Synchronize();
-			return inputDone && computeDone;
+			const bool computeDone = inferenceStream.Synchronize();
+			const bool outputDone = outputStream.Synchronize();
+
+			return inputDone && computeDone && outputDone;
 		}
 
 #if VI_ENABLE_GPU_TIMING
@@ -140,7 +144,7 @@ namespace VisionInference::Detail
 #endif
 
 		// GPU 전처리에 사용할 원본 BGR 이미지 저장소
-		struct SourceSlot
+		struct InputSlot
 		{
 			DeviceBuffer image;	// 원본 BGR 이미지 GPU 메모리
 			CudaEvent uploaded;	// H2D 복사가 완료되는 지점
@@ -150,13 +154,13 @@ namespace VisionInference::Detail
 			std::size_t strideBytes = 0; // GPU에 패딩 없이 저장한 한 행의 크기
 			bool consumedRecorded = false; // 이전 전처리 완료 이벤트 등록 여부
 		};
-		SourceSlot sources[2];	// 2개의 Input Source Slot 사용하여 더블버퍼링
+		InputSlot inputSlots[2];
 		std::span<const cv::Mat> prefetched; // Worker가 보관하는 다음 요청에서 이미 GPU 복사를 등록한 이미지 범위
-		std::size_t nextSource = 0;	// 다음에 사용할 버퍼 인덱스
+		std::size_t nextInputSlot = 0;	// 다음에 사용할 버퍼 인덱스
 
 		cudaStream_t UploadStream() const noexcept
 		{
-			return pipelineMode == PipelineMode::OverlapUpload ? inputStream.Get() : stream.Get();
+			return useInputStream ? inputStream.Get() : inferenceStream.Get();
 		}
 
 		std::vector<TensorBuffer> inputs;
@@ -241,10 +245,16 @@ namespace VisionInference::Detail
 			return Status::UnsupportedOption;
 		}
 
-		// 전체 파이프라인은 아직 지원하지 않는다.
 		if (options.pipelineMode != PipelineMode::Sequential &&
-			(options.pipelineMode != PipelineMode::OverlapUpload ||
-				options.preprocessBackend != ProcessingBackend::Cuda))
+			(!options.UsesInputStream() || options.preprocessBackend != ProcessingBackend::Cuda))
+		{
+			return Status::UnsupportedOption;
+		}
+
+		if (options.UsesOutputStream() &&
+			(options.taskKind != TaskKind::Segmentation ||
+				options.postprocessBackend != ProcessingBackend::Cuda ||
+				options.hostMemoryMode != HostMemoryMode::Pinned))
 		{
 			return Status::UnsupportedOption;
 		}
@@ -264,7 +274,8 @@ namespace VisionInference::Detail
 			resources->useCudaGraph = options.useCudaGraph;
 			resources->maxBatchSize = options.maxBatchSize;
 			resources->batchMode = options.batchMode;
-			resources->pipelineMode = options.pipelineMode;
+			resources->useInputStream = options.UsesInputStream();
+			resources->useOutputStream = options.UsesOutputStream();
 
 			std::unique_ptr<InferenceInterface> task;
 
@@ -497,7 +508,7 @@ namespace VisionInference::Detail
 
 		const bool useGpuPreprocess = resources.preprocessBackend == ProcessingBackend::Cuda;
 		const bool useGpuPostprocess = resources.postprocessBackend == ProcessingBackend::Cuda;
-		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
+		const bool overlap = resources.useInputStream;
 		const std::size_t slotCount = overlap ? 2 : 1;
 
 		if (!useGpuPreprocess)
@@ -524,14 +535,14 @@ namespace VisionInference::Detail
 					return finishWithError(Status::InvalidArgument);
 				}
 
-				const auto index = (resources.nextSource + i) % slotCount;
+				const auto index = (resources.nextInputSlot + i) % slotCount;
 				requiredBytes[index] = (std::max)(requiredBytes[index], bytes);
 			}
 
 			for (std::size_t i = 0; i < slotCount; ++i)
 			{
 				// 용량이 부족한 경우에만 Device Buffer 재할당
-				if (requiredBytes[i] && !resources.sources[i].image.EnsureCapacity(requiredBytes[i], resources.deviceId))
+				if (requiredBytes[i] && !resources.inputSlots[i].image.EnsureCapacity(requiredBytes[i], resources.deviceId))
 				{
 					return finishWithError(Status::ResourcePreparationFailed);
 				}
@@ -539,7 +550,7 @@ namespace VisionInference::Detail
 		}
 
 #if VI_ENABLE_GPU_TIMING
-		if (timing != nullptr && !resources.transferStart.Record(resources.stream.Get()))
+		if (timing != nullptr && !resources.transferStart.Record(resources.inferenceStream.Get()))
 		{
 			return finishWithError(Status::ExecutionFailed);
 		}
@@ -549,7 +560,7 @@ namespace VisionInference::Detail
 		{
 			for (std::size_t i = 0; i < images.size(); ++i)
 			{
-				const auto index = resources.nextSource;
+				const auto index = resources.nextInputSlot;
 				if (i >= prefetched.size() || timing != nullptr)
 				{
 					const auto upload = UploadSourceImage(images[i], index, i, timing != nullptr);
@@ -564,7 +575,7 @@ namespace VisionInference::Detail
 				{
 					return finishWithError(preprocess);
 				}
-				resources.nextSource = (index + 1) % slotCount;
+				resources.nextInputSlot = (index + 1) % slotCount;
 			}
 		}
 		else
@@ -577,7 +588,7 @@ namespace VisionInference::Detail
 						input.Host().data(),
 						input.SizeBytes(),
 						cudaMemcpyHostToDevice,
-						resources.stream.Get()),
+						resources.inferenceStream.Get()),
 					"input cudaMemcpyAsync"))
 				{
 					return finishWithError(Status::ExecutionFailed);
@@ -587,7 +598,7 @@ namespace VisionInference::Detail
 
 #if VI_ENABLE_GPU_TIMING
 		if (timing && !useGpuPreprocess &&
-			!resources.cpuInputReady.Record(resources.stream.Get()))
+			!resources.cpuInputReady.Record(resources.inferenceStream.Get()))
 		{
 			return finishWithError(Status::ExecutionFailed);
 		}
@@ -609,7 +620,7 @@ namespace VisionInference::Detail
 			if (!CheckCuda(
 				cudaGraphLaunch(
 					resources.inferenceGraph,
-					resources.stream.Get()),
+					resources.inferenceStream.Get()),
 				"cudaGraphLaunch"))
 			{
 				return finishWithError(Status::ExecutionFailed);
@@ -618,7 +629,7 @@ namespace VisionInference::Detail
 		else
 		{
 			// Graph를 사용하지 않으면 기존 TensorRT 실행 경로를 사용한다.
-			if (!resources.context->enqueueV3(resources.stream.Get()))
+			if (!resources.context->enqueueV3(resources.inferenceStream.Get()))
 			{
 				std::fprintf(
 					stderr,
@@ -630,7 +641,7 @@ namespace VisionInference::Detail
 
 #if VI_ENABLE_GPU_TIMING
 		if (timing != nullptr &&
-			!resources.inferenceFinished.Record(resources.stream.Get()))
+			!resources.inferenceFinished.Record(resources.inferenceStream.Get()))
 		{
 			return finishWithError(Status::ExecutionFailed);
 		}
@@ -641,9 +652,10 @@ namespace VisionInference::Detail
 		{
 			for (std::size_t i = 0; i < slotCount && i < nextImages.size(); ++i)
 			{
-				const auto index = (resources.nextSource + i) % slotCount;
-				const auto capacity = resources.sources[index].image.SizeBytes();
+				const auto index = (resources.nextInputSlot + i) % slotCount;
+				const auto capacity = resources.inputSlots[index].image.SizeBytes();
 				bool fits = true;
+
 				for (auto j = i; j < nextImages.size(); j += slotCount)
 				{
 					const auto bytes = SourceImageBytes(nextImages[j]);
@@ -670,6 +682,7 @@ namespace VisionInference::Detail
 					{
 						return finishWithError(Status::ExecutionFailed);
 					}
+
 					break;
 				}
 				resources.prefetched = nextImages.first(i + 1);
@@ -687,7 +700,7 @@ namespace VisionInference::Detail
 					resources.outputs, 
 					images[i].size(),
 					options, 
-					resources.stream.Get(),
+					resources.inferenceStream.Get(),
 					i);
 
 				if (status != Status::Ok)
@@ -704,26 +717,26 @@ namespace VisionInference::Detail
 			const std::size_t index = perImageDownload ? i : 0;
 #if VI_ENABLE_GPU_TIMING
 			auto& events = resources.outputEvents[index];
-			if (timing && useGpuPostprocess && !events.processed.Record(resources.stream.Get()))
+			if (timing && useGpuPostprocess && !events.processed.Record(resources.inferenceStream.Get()))
 			{
 				return finishWithError(Status::ExecutionFailed);
 			}
 #endif
 			const Status status = m_task->Download(
-				resources.outputs, images[index].size(), results[index], resources.stream.Get());
+				resources.outputs, images[index].size(), results[index], resources.inferenceStream.Get());
 			if (status != Status::Ok)
 			{
 				return finishWithError(status);
 			}
 #if VI_ENABLE_GPU_TIMING
-			if (timing && !events.downloaded.Record(resources.stream.Get()))
+			if (timing && !events.downloaded.Record(resources.inferenceStream.Get()))
 			{
 				return finishWithError(Status::ExecutionFailed);
 			}
 #endif
 		}
 
-		if (!resources.stream.Synchronize())
+		if (!resources.inferenceStream.Synchronize())
 		{
 			return finishWithError(Status::ExecutionFailed);
 		}
@@ -741,14 +754,17 @@ namespace VisionInference::Detail
 					const auto& events = resources.imageEvents[i];
 					float uploadMs = 0.0f;
 					float preprocessMs = 0.0f;
+
 					// 스트림이 다르면 구간이 겹칠 수 있으므로 각각 같은 스트림에서 측정한다.
 					const auto& uploadStart = overlap ? events.uploadStart : *inputReady;
 					const auto& preprocessStart = overlap ? events.preprocessStart : events.uploaded;
+
 					if (!uploadStart.ElapsedMilliseconds(events.uploaded, uploadMs) ||
 						!preprocessStart.ElapsedMilliseconds(events.processed, preprocessMs))
 					{
 						return finishWithError(Status::ExecutionFailed);
 					}
+
 					measured.hostToDeviceMs += uploadMs;
 					measured.preprocessMs += preprocessMs;
 					inputReady = &events.processed;
@@ -780,13 +796,16 @@ namespace VisionInference::Detail
 					{
 						return finishWithError(Status::ExecutionFailed);
 					}
+
 					measured.postprocessMs += elapsed;
 					start = &events.processed;
 				}
+
 				if (!start->ElapsedMilliseconds(events.downloaded, elapsed))
 				{
 					return finishWithError(Status::ExecutionFailed);
 				}
+
 				measured.deviceToHostMs += elapsed;
 				start = &events.downloaded;
 			}
@@ -839,7 +858,8 @@ namespace VisionInference::Detail
 		}
 
 		// 접수 스레드에서는 Worker가 변경하는 currentBatchSize를 읽지 않는다.
-		if (batchSize == 0 || batchSize > m_resources->maxBatchSize ||
+		if (batchSize == 0 || 
+			batchSize > m_resources->maxBatchSize ||
 			(m_resources->batchMode == BatchMode::Fixed && batchSize != m_resources->maxBatchSize))
 		{
 			return Status::InvalidArgument;
@@ -947,10 +967,10 @@ namespace VisionInference::Detail
 		[[maybe_unused]] bool measure) noexcept  // for timing
 	{
 		auto& resources = *m_resources;
-		auto& slot = resources.sources[slotIndex];
+		auto& slot = resources.inputSlots[slotIndex];
 		auto& source = slot.image;
 		const auto stream = resources.UploadStream();
-		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
+		const bool overlap = resources.useInputStream;
 
 		const auto height = static_cast<std::size_t>(image.rows);
 		const auto rowBytes = static_cast<std::size_t>(image.cols) * 3;
@@ -1029,9 +1049,9 @@ namespace VisionInference::Detail
 		[[maybe_unused]] bool measure) noexcept
 	{
 		auto& resources = *m_resources;
-		auto& slot = resources.sources[slotIndex];
-		const auto stream = resources.stream.Get();
-		const bool overlap = resources.pipelineMode == PipelineMode::OverlapUpload;
+		auto& slot = resources.inputSlots[slotIndex];
+		const auto stream = resources.inferenceStream.Get();
+		const bool overlap = resources.useInputStream;
 
 		if (overlap && !slot.uploaded.Wait(stream))
 		{
@@ -1328,8 +1348,9 @@ namespace VisionInference::Detail
 			resources.deviceId < 0 ||
 			resources.inputs.empty() ||
 			resources.outputs.empty() ||
-			resources.stream.Get() != nullptr ||
-			resources.inputStream.Get() != nullptr)
+			resources.inferenceStream.Get() != nullptr ||
+			resources.inputStream.Get() != nullptr ||
+			resources.outputStream.Get() != nullptr)
 		{
 			return Status::InvalidArgument;
 		}
@@ -1350,20 +1371,25 @@ namespace VisionInference::Detail
 			}
 		}
 
-		if (!resources.stream.Create(resources.deviceId))
+		if (!resources.inferenceStream.Create(resources.deviceId))
 		{
 			return Status::ResourcePreparationFailed;
 		}
 
-		if (resources.pipelineMode == PipelineMode::OverlapUpload &&
+		if (resources.useInputStream &&
 			!resources.inputStream.Create(resources.deviceId))
 		{
 			return Status::ResourcePreparationFailed;
 		}
 
-		if (resources.pipelineMode == PipelineMode::OverlapUpload)
+		if (resources.useOutputStream && !resources.outputStream.Create(resources.deviceId))
 		{
-			for (auto& source : resources.sources)
+			return Status::ResourcePreparationFailed;
+		}
+
+		if (resources.useInputStream)
+		{
+			for (auto& source : resources.inputSlots)
 			{
 				if (!source.uploaded.Create(resources.deviceId, false) ||
 					!source.consumed.Create(resources.deviceId, false))
@@ -1379,7 +1405,7 @@ namespace VisionInference::Detail
 			resources.imageEvents = std::vector<TensorRTResources::ImageEvents>(resources.maxBatchSize);
 			for (auto& events : resources.imageEvents)
 			{
-				if (resources.pipelineMode == PipelineMode::OverlapUpload &&
+				if (resources.useInputStream &&
 					(!events.uploadStart.Create(resources.deviceId) || !events.preprocessStart.Create(resources.deviceId)))
 				{
 					return Status::ResourcePreparationFailed;
@@ -1463,7 +1489,7 @@ namespace VisionInference::Detail
 	{
 		if (!resources.context ||
 			resources.deviceId < 0 ||
-			resources.stream.Get() == nullptr ||
+			resources.inferenceStream.Get() == nullptr ||
 			resources.inputs.empty() ||
 			resources.outputs.empty() ||
 			resources.inferenceGraph != nullptr)
@@ -1478,11 +1504,11 @@ namespace VisionInference::Detail
 			return Status::ResourcePreparationFailed;
 		}
 
-		const auto stream = resources.stream.Get();
+		const auto stream = resources.inferenceStream.Get();
 
 		const auto failPreparation = [&resources]() noexcept
 			{
-				static_cast<void>(resources.stream.Synchronize());
+				static_cast<void>(resources.inferenceStream.Synchronize());
 				return Status::ResourcePreparationFailed;
 			};
 
@@ -1516,7 +1542,7 @@ namespace VisionInference::Detail
 			return failPreparation();
 		}
 
-		if (!resources.stream.Synchronize())
+		if (!resources.inferenceStream.Synchronize())
 		{
 			return Status::ResourcePreparationFailed;
 		}
@@ -1533,12 +1559,12 @@ namespace VisionInference::Detail
 			return warmupStatus;
 		}
 
-		const auto stream = resources.stream.Get();
+		const auto stream = resources.inferenceStream.Get();
 		cudaGraph_t graph = nullptr;
 
 		const auto failPreparation = [&resources, &graph]() noexcept
 			{
-				static_cast<void>(resources.stream.Synchronize());
+				static_cast<void>(resources.inferenceStream.Synchronize());
 
 				if (graph != nullptr)
 				{
@@ -1609,7 +1635,7 @@ namespace VisionInference::Detail
 			return failPreparation();
 		}
 
-		if (!resources.stream.Synchronize())
+		if (!resources.inferenceStream.Synchronize())
 		{
 			return failPreparation();
 		}

@@ -56,11 +56,17 @@ namespace VisionInference
             std::vector<DetectionBox> detection;
 
             // Segmentation
-            std::vector<std::uint8_t> segmentation;
-            // GPU 오류도 클래스 맵과 함께 이미지별로 내려받는다.
-            std::int32_t segmentationError = 0;
+            std::vector<std::uint8_t> segmentation; // 최종 클래스 맵 메모리 소유
+            std::int32_t segmentationError = 0;     // 기존 일반 메모리 오류 상태
+            std::uint8_t* registeredMap = nullptr;  // CUDA에 등록한 원본 메모리 주소 보관
+            std::int32_t* pinnedError = nullptr;    // 	Pinned 메모리 오류 상태 주소
             std::int32_t segmentationWidth = 0;
             std::int32_t segmentationHeight = 0;
+
+            [[nodiscard]] std::int32_t& SegmentationError() noexcept
+            {
+                return pinnedError ? *pinnedError : segmentationError;
+            }
 
             void Clear() noexcept
             {
@@ -68,7 +74,7 @@ namespace VisionInference
                 detection.clear();
 
                 segmentation.clear();
-                segmentationError = 0;
+                SegmentationError() = 0;
                 segmentationWidth = 0;
                 segmentationHeight = 0;
             }

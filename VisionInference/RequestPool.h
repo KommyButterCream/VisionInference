@@ -3,6 +3,7 @@
 #include "InferenceRequest.h"
 #include "InferenceTypes.h"
 
+#include <cstdint> // for std::int32_t
 #include <cstddef> // for std::size_t
 #include <memory> // for std::shared_ptr, std::enable_shared_from_this
 #include <mutex> // for std::mutex
@@ -13,7 +14,7 @@ namespace VisionInference::Detail
 	class RequestPool final : public std::enable_shared_from_this<RequestPool>
 	{
 	public:
-		~RequestPool() = default;
+		~RequestPool() noexcept;
 
 		RequestPool(const RequestPool&) = delete;
 		RequestPool& operator=(const RequestPool&) = delete;
@@ -27,7 +28,8 @@ namespace VisionInference::Detail
 			TaskKind taskKind,
 			std::size_t resultCapacity,
 			std::size_t maxBatchSize,
-			std::size_t resultBufferBudgetBytes) noexcept;
+			std::size_t resultBufferBudgetBytes,
+			bool pinSegmentation = false) noexcept;
 
 		[[nodiscard]] std::shared_ptr<InferenceRequest> Acquire();
 
@@ -41,6 +43,7 @@ namespace VisionInference::Detail
 
 		void Release(std::size_t index) noexcept;
 
+		std::int32_t* m_pinnedErrors = nullptr;
 		std::vector<InferenceRequest> m_requests;
 		std::vector<std::size_t> m_freeIndices;
 		std::mutex m_mutex;

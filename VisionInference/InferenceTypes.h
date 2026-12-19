@@ -52,7 +52,8 @@ namespace VisionInference
     {
         Sequential,     // 기존 단일 Stream 순차 처리
         OverlapUpload,  // 이미지 업로드 중첩
-        MultiStream     // 입력·추론·출력 전체 중첩
+        MultiStream,    // 전체 파이프라인용 예약 값
+        OverlapTransfer // 입력 H2D와 최종 결과 D2H 중첩
     };
 
     enum class ProcessingBackend

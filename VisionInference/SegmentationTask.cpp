@@ -520,22 +520,29 @@ namespace VisionInference::Detail
         {
             // Download의 목적지 배열은 stream 동기화 후에만 읽는다.
             const Status optionStatus = ValidateOptions(options);
+
             cv::Size workingSize;
             cv::Rect contentRect;
             const Status regionStatus = CalculateMaskRegion(sourceSize, workingSize, contentRect);
+
             if (optionStatus != Status::Ok || regionStatus != Status::Ok)
             {
                 result.Clear();
+
                 return optionStatus != Status::Ok ? optionStatus : regionStatus;
             }
+
             const std::size_t pixels = static_cast<std::size_t>(sourceSize.width) * sourceSize.height;
-            if (result.segmentationError != 0 || result.segmentation.size() != pixels)
+            if (result.SegmentationError() != 0 || result.segmentation.size() != pixels)
             {
                 result.Clear();
+
                 return Status::PostprocessFailed;
             }
+
             result.segmentationWidth = sourceSize.width;
             result.segmentationHeight = sourceSize.height;
+
             return Status::Ok;
         }
 
@@ -1076,13 +1083,13 @@ namespace VisionInference::Detail
         }
 
         // 정상 오류 상태를 내려받기 전에는 성공으로 판정하지 않는다.
-        result.segmentationError = 1;
+        result.SegmentationError() = 1;
 
         if (!CheckCuda(
             cudaMemcpyAsync(
-                &result.segmentationError,
+                &result.SegmentationError(),
                 m_gpu->error.Data(),
-                sizeof(result.segmentationError),
+                sizeof(result.SegmentationError()),
                 cudaMemcpyDeviceToHost,
                 stream),
             "segmentation error cudaMemcpyAsync"))

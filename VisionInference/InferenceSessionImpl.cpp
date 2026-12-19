@@ -85,7 +85,8 @@ namespace VisionInference::Detail
                 options.taskKind,
                 resultCapacity,
                 options.maxBatchSize,
-                options.resultBufferBudgetBytes);
+                options.resultBufferBudgetBytes,
+                options.UsesOutputStream());
 
             if (!pool)
             {
@@ -107,7 +108,7 @@ namespace VisionInference::Detail
                 m_pending = 0;
                 m_stopping = false;
 
-                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this, options.pipelineMode == PipelineMode::OverlapUpload);
+                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this, options.UsesInputStream());
 
                 m_accepting = true;
             }
