@@ -25,6 +25,11 @@ namespace VisionInference::Detail
         // SEG 결과 저장 용량은 클래스 맵의 최대 픽셀 수다.
         [[nodiscard]] std::size_t ResultCapacity() const noexcept override;
 
+        [[nodiscard]] std::size_t OutputSlotBytes() const noexcept override
+        {
+            return m_gpu ? m_maxPixels * sizeof(std::uint8_t) : 0;
+        }
+
         [[nodiscard]] Status ValidateOptions(
             const InferenceOptions& options) const noexcept override;
 
@@ -56,13 +61,15 @@ namespace VisionInference::Detail
             cv::Size sourceSize,
             const InferenceOptions& options,
             cudaStream_t stream,
-            std::size_t imageIndex) const noexcept override;
+            std::size_t imageIndex,
+            OutputSlot& slot) const noexcept override;
 
         [[nodiscard]] Status Download(
             std::span<TensorBuffer> outputs,
             cv::Size sourceSize,
             TaskResult& result,
-            cudaStream_t stream) const noexcept override;
+            cudaStream_t stream,
+            const OutputSlot& slot) const noexcept override;
 
     private:
         struct LetterboxInfo
@@ -81,15 +88,10 @@ namespace VisionInference::Detail
         {
             DeviceBuffer candidates;        // 점수순으로 정렬된 후보의 행 번호(후보 수 × 정수 크기)
             DeviceBuffer candidateCount;    // 선택된 후보 수(정수 하나)
-            DeviceBuffer error;             // 출력 데이터 오류 여부(정수 하나)
 
             // 객체 하나를 처리하는 작업 공간이며, 다음 객체에서 재사용
             DeviceBuffer mask;              // 객체 하나의 prototype 해상도 logit(maskWidth x maskHeight x float)
             DeviceBuffer expandedMask;      // 패딩 경계 정렬을 위한 확대 마스크(모델 입력 너비 × 높이 × float)
-
-            // 최종 클래스 맵은 원본 이미지의 픽셀 수만큼 사용
-            DeviceBuffer classMap;
-
         };
 
         [[nodiscard]] bool CalculateLetterbox(

@@ -734,7 +734,8 @@ namespace VisionInference::Detail
         cv::Size sourceSize,
         const InferenceOptions& options,
         cudaStream_t stream,
-        std::size_t imageIndex) const noexcept
+        std::size_t imageIndex,
+        OutputSlot& slot) const noexcept
     {
         const Status optionStatus = ValidateOptions(options);
 
@@ -841,12 +842,12 @@ namespace VisionInference::Detail
             m_candidateCount ||
             m_gpu->candidateCount.Data() == nullptr ||
             m_gpu->candidateCount.SizeBytes() < sizeof(std::int32_t) ||
-            m_gpu->error.Data() == nullptr ||
-            m_gpu->error.SizeBytes() < sizeof(std::int32_t) ||
+            slot.error.Data() == nullptr ||
+            slot.error.SizeBytes() < sizeof(std::int32_t) ||
             m_gpu->mask.Data() == nullptr ||
             m_gpu->mask.SizeBytes() / sizeof(float) < maskPixels ||
-            m_gpu->classMap.Data() == nullptr ||
-            m_gpu->classMap.SizeBytes() < sourcePixels)
+            slot.buffer.Data() == nullptr ||
+            slot.buffer.SizeBytes() < sourcePixels)
         {
             return Status::ResourcePreparationFailed;
         }
@@ -860,8 +861,8 @@ namespace VisionInference::Detail
 
         auto* candidates = static_cast<std::int32_t*>(m_gpu->candidates.Data());
         auto* selectedCount = static_cast<std::int32_t*>(m_gpu->candidateCount.Data());
-        auto* error = static_cast<std::int32_t*>(m_gpu->error.Data());
-        auto* classMap = static_cast<std::uint8_t*>(m_gpu->classMap.Data()); // 최종 결과가 담기는 버퍼
+        auto* error = static_cast<std::int32_t*>(slot.error.Data());
+        auto* classMap = static_cast<std::uint8_t*>(slot.buffer.Data()); // 최종 결과가 담기는 버퍼
 
         LetterboxInfo letterbox;
 
@@ -1033,12 +1034,13 @@ namespace VisionInference::Detail
         std::span<TensorBuffer> outputs,
         cv::Size sourceSize,
         TaskResult& result,
-        cudaStream_t stream) const noexcept
+        cudaStream_t stream,
+        const OutputSlot& slot) const noexcept
     {
         // GPU 작업 공간은 GPU 후처리 모드에서만 생성한다.
         if (!m_gpu)
         {
-            return InferenceInterface::Download(outputs, sourceSize, result, stream);
+            return InferenceInterface::Download(outputs, sourceSize, result, stream, slot);
         }
 
         if (stream == nullptr)
@@ -1058,10 +1060,10 @@ namespace VisionInference::Detail
 
         const std::size_t pixelCount = static_cast<std::size_t>(sourceSize.width) * static_cast<std::size_t>(sourceSize.height);
 
-        if (m_gpu->classMap.Data() == nullptr ||
-            m_gpu->classMap.SizeBytes() < pixelCount ||
-            m_gpu->error.Data() == nullptr ||
-            m_gpu->error.SizeBytes() < sizeof(std::int32_t) ||
+        if (slot.buffer.Data() == nullptr ||
+            slot.buffer.SizeBytes() < pixelCount ||
+            slot.error.Data() == nullptr ||
+            slot.error.SizeBytes() < sizeof(std::int32_t) ||
             result.segmentation.capacity() < pixelCount)
         {
             return Status::ResourcePreparationFailed;
@@ -1088,7 +1090,7 @@ namespace VisionInference::Detail
         if (!CheckCuda(
             cudaMemcpyAsync(
                 &result.SegmentationError(),
-                m_gpu->error.Data(),
+                slot.error.Data(),
                 sizeof(result.SegmentationError()),
                 cudaMemcpyDeviceToHost,
                 stream),
@@ -1101,7 +1103,7 @@ namespace VisionInference::Detail
         if (!CheckCuda(
             cudaMemcpyAsync(
                 result.segmentation.data(),
-                m_gpu->classMap.Data(),
+                slot.buffer.Data(),
                 pixelCount,
                 cudaMemcpyDeviceToHost,
                 stream),
@@ -1641,10 +1643,8 @@ namespace VisionInference::Detail
 
             if (!resources->candidates.Allocate(m_candidateCount * sizeof(std::int32_t), deviceId) ||
                 !resources->candidateCount.Allocate(sizeof(std::int32_t), deviceId) ||
-                !resources->error.Allocate(sizeof(std::int32_t), deviceId) ||
                 !resources->mask.Allocate(maskPixels * sizeof(float), deviceId) ||
-                !resources->expandedMask.Allocate(targetPixels * sizeof(float), deviceId) ||
-                !resources->classMap.Allocate(m_maxPixels, deviceId))
+                !resources->expandedMask.Allocate(targetPixels * sizeof(float), deviceId))
             {
                 return Status::ResourcePreparationFailed;
             }

@@ -607,7 +607,8 @@ namespace VisionInference::Detail
         cv::Size sourceSize,
         const InferenceOptions& options,
         cudaStream_t stream,
-        std::size_t imageIndex) const noexcept
+        std::size_t imageIndex,
+        OutputSlot&) const noexcept
     {
         // 모델 설정 여부와 요청별 검출 옵션을 함께 검증한다.
         const Status optionStatus = ValidateOptions(options);

@@ -108,7 +108,8 @@ namespace VisionInference::Detail
                 m_pending = 0;
                 m_stopping = false;
 
-                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this, options.UsesInputStream());
+                m_worker = std::thread(&InferenceSessionImpl::WorkerLoop, this,
+                    options.UsesInputStream(), options.UsesOutputStream());
 
                 m_accepting = true;
             }
@@ -275,7 +276,7 @@ namespace VisionInference::Detail
         return token;
     }
 
-    void InferenceSessionImpl::WorkerLoop(bool overlapUpload) noexcept
+    void InferenceSessionImpl::WorkerLoop(bool overlapUpload, bool overlapDownload) noexcept
     {
         // 큐 잠금 안에서만 호출한다. pending은 실제 완료 시점까지 유지한다.
         const auto dequeue = [this]() noexcept
@@ -289,6 +290,8 @@ namespace VisionInference::Detail
             return item;
         };
 
+        // previous는 next를 확보했을 때만 남기므로 복사 완료를 기다리며 큐에서 잠들지 않는다.
+        std::shared_ptr<InferenceRequest> previous;
         // 선행 업로드를 위해 확보한 다음 요청
         std::shared_ptr<InferenceRequest> next;
         for (;;)
@@ -340,44 +343,76 @@ namespace VisionInference::Detail
                 ? std::span<const cv::Mat>{ next->images }.first(next->batchSize)
                 : std::span<const cv::Mat>{};
 
-            // 실행 불가 상태에서도 이미 접수한 요청은 모두 완료 통지한다.
-            const Status status = failed
-                ? Status::ExecutionFailed
-                : m_instance.Inference(images, request->options, results, nullptr, nextImages);
+            if (!overlapDownload)
+            {
+                const auto status = failed ? Status::ExecutionFailed :
+                    m_instance.Inference(images, request->options, results, nullptr, nextImages);
+                CompleteRequest(*request, status);
+                continue;
+            }
+
+            // 현재 추론을 먼저 등록한다. 출력 스트림에는 아직 직전 요청의 복사만 있다.
+            Status status = failed ? Status::ExecutionFailed :
+                m_instance.BeginInference(images, request->options, results, nullptr, nextImages);
+            if (previous)
+            {
+                FinishDownload(*previous);
+                previous.reset();
+            }
+
+            if (status == Status::Ok)
+            {
+                status = m_instance.HasExecutionFailed() ? Status::ExecutionFailed :
+                    m_instance.QueueDownload(images, request->options, results, nullptr);
+            }
 
             if (status != Status::Ok)
             {
-                // 일부만 처리된 결과는 공개하지 않는다.
-                for (auto& result : results)
-                {
-                    result.Clear();
-                }
+                CompleteRequest(*request, status);
             }
-
-            // 결과 조회에 필요한 batchSize는 슬롯 반환 시까지 유지한다.
-            for (std::size_t i = 0; i < request->batchSize; ++i)
+            else if (next)
             {
-                request->images[i].release();
+                previous = std::move(request);
             }
-
+            else
             {
-                std::lock_guard queueLock(m_queueMutex);
-
-                m_failed = failed || m_instance.HasExecutionFailed();
-
-                // 완료를 관찰한 caller가 재접수할 수 있도록 먼저 한도를 반환한다.
-                --m_pending;
+                // 단건 요청과 종료 중 마지막 요청도 다음 접수 없이 완료한다.
+                FinishDownload(*request);
             }
-
-            {
-                std::lock_guard requestLock(request->m_mutex);
-
-                request->m_status = status;
-                request->m_ready = true;
-            }
-
-            // 완료를 알리면서 wait 중인 caller 가 결과를 가져갈 수 있도록 한다.
-            request->m_completed.notify_all();
         }
+    }
+
+    void InferenceSessionImpl::FinishDownload(InferenceRequest& request) noexcept
+    {
+        const auto images = std::span<const cv::Mat>{ request.images }.first(request.batchSize);
+        const auto results = std::span<TaskResult>{ request.results }.first(request.batchSize);
+        const auto status = m_instance.CompleteDownload(images, request.options, results, nullptr);
+        CompleteRequest(request, status);
+    }
+
+    void InferenceSessionImpl::CompleteRequest(InferenceRequest& request, Status status) noexcept
+    {
+        // 외부에 공개하기 전에 실패한 부분 결과와 빌린 입력 참조를 정리한다.
+        for (std::size_t i = 0; i < request.batchSize; ++i)
+        {
+            if (status != Status::Ok)
+            {
+                request.results[i].Clear();
+            }
+            request.images[i].release();
+        }
+
+        {
+            std::lock_guard queueLock(m_queueMutex);
+            m_failed = m_failed || m_instance.HasExecutionFailed();
+            --m_pending;
+        }
+
+        {
+            std::lock_guard requestLock(request.m_mutex);
+            request.m_status = status;
+            request.m_ready = true;
+        }
+        request.m_completed.notify_all();
     }
 }

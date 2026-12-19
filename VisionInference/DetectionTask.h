@@ -47,7 +47,8 @@ namespace VisionInference::Detail
             cv::Size sourceSize,
             const InferenceOptions& options,
             cudaStream_t stream,
-            std::size_t imageIndex) const noexcept override;
+            std::size_t imageIndex,
+            OutputSlot&) const noexcept override;
 
     private:
         struct LetterboxInfo

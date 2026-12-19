@@ -15,6 +15,7 @@ namespace VisionInference::Detail
 {
 	struct TensorRTResources;
 	class InferenceInterface;
+    struct OutputSlot;
 
     // CUDA ElapsedTime 측정 결과
     struct GpuTiming
@@ -66,17 +67,48 @@ namespace VisionInference::Detail
         [[nodiscard]] Status ValidateRequest(std::size_t batchSize, const InferenceOptions& options) const noexcept;
 
     private:
+        // 단일 Worker만 요청 사이에서 실행 단계를 교차할 수 있다.
+        friend class InferenceSessionImpl;
+
+        [[nodiscard]] Status BeginInference(
+            std::span<const cv::Mat> images,
+            const InferenceOptions& options,
+            std::span<TaskResult> results,
+            GpuTiming* timing,
+            std::span<const cv::Mat> nextImages) noexcept;
+
+        [[nodiscard]] Status QueueDownload(
+            std::span<const cv::Mat> images,
+            const InferenceOptions& options,
+            std::span<TaskResult> results,
+            GpuTiming* timing) noexcept;
+
+        [[nodiscard]] Status FinishWithError(Status status) noexcept;
+
         Status PrepareEngine(
             const std::filesystem::path& enginePath,
             int deviceId,
             TensorRTResources& resources);
 
         // 업로드와 전처리는 같은 원본 슬롯을 사용한다.
-        [[nodiscard]] Status UploadSourceImage(
+        [[nodiscard]] Status Upload(
             const cv::Mat& image,
             std::size_t slotIndex,
             std::size_t imageIndex,
             bool measure) noexcept;
+
+        [[nodiscard]] Status Prefetch(std::span<const cv::Mat> nextImages) noexcept;
+
+        [[nodiscard]] Status Download(
+            const cv::Mat& image,
+            TaskResult& result,
+            const OutputSlot& slot) noexcept;
+
+        [[nodiscard]] Status CompleteDownload(
+            std::span<const cv::Mat> images,
+            const InferenceOptions& options,
+            std::span<TaskResult> results,
+            GpuTiming* timing) noexcept;
 
         [[nodiscard]] Status PreprocessUploadedImage(
             std::size_t slotIndex,
@@ -89,7 +121,7 @@ namespace VisionInference::Detail
 
         Status PrepareTensorInfo(TensorRTResources& resources);
 
-        Status PrepareExecution(TensorRTResources& resources, HostMemoryMode hostMemoryMode);
+        Status PrepareExecution(TensorRTResources& resources, HostMemoryMode hostMemoryMode, std::size_t slotBytes);
 
         // Graph 캡처 전에 입력을 초기화하고 TensorRT 실행 준비를 완료한다.
         [[nodiscard]] Status WarmupExecution(TensorRTResources& resources) noexcept;
