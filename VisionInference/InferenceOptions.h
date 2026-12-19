@@ -27,7 +27,7 @@ namespace VisionInference
 		ProcessingBackend postprocessBackend = ProcessingBackend::Cpu;
 
 		HostMemoryMode hostMemoryMode = HostMemoryMode::Pageable;
-		
+
 		// Open 시 결정하며, TensorRT 추론 구간에 CUDA Graph를 사용한다.
 		bool useCudaGraph = false;
 

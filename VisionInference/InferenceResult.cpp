@@ -1,12 +1,13 @@
 #include "InferenceResult.h"
+
 #include "InferenceRequest.h"
 
 #include <cstddef> // for std::size_t
+#include <cstdint> // for std::uint8_t
+#include <limits> // for std::numeric_limits
 #include <span> // for std::span
 #include <utility> // for std::exchange, std::move
 #include <variant> // for std::holds_alternative
-#include <cstdint> // for std::uint8_t
-#include <limits> // for std::numeric_limits
 
 namespace VisionInference
 {
@@ -17,8 +18,8 @@ namespace VisionInference
 	InferenceResult& InferenceResult::operator=(const InferenceResult& other) noexcept = default;
 
 	InferenceResult::InferenceResult(InferenceResult&& other) noexcept
-		: m_status(std::exchange(other.m_status, Status::InvalidArgument))
-		, m_request(std::move(other.m_request))
+	    : m_status(std::exchange(other.m_status, Status::InvalidArgument))
+	    , m_request(std::move(other.m_request))
 	{
 	}
 
@@ -46,7 +47,7 @@ namespace VisionInference
 			return 0;
 		}
 
-		return m_request->batchSize;
+		return m_request->m_batchSize;
 	}
 
 	std::span<const ClassificationScore> InferenceResult::Classification(std::size_t imageIndex) const noexcept
@@ -56,12 +57,12 @@ namespace VisionInference
 			return {};
 		}
 
-		if (!std::holds_alternative<ClassificationOptions>(m_request->options))
+		if (!std::holds_alternative<ClassificationOptions>(m_request->m_options))
 		{
 			return {};
 		}
 
-		return std::span<const ClassificationScore>{ m_request->results[imageIndex].classification };
+		return std::span<const ClassificationScore>{m_request->m_results[imageIndex].m_classification};
 	}
 
 	std::span<const DetectionBox> InferenceResult::Detection(std::size_t imageIndex) const noexcept
@@ -71,12 +72,12 @@ namespace VisionInference
 			return {};
 		}
 
-		if (!std::holds_alternative<DetectionOptions>(m_request->options))
+		if (!std::holds_alternative<DetectionOptions>(m_request->m_options))
 		{
 			return {};
 		}
 
-		return std::span<const DetectionBox>{ m_request->results[imageIndex].detection };
+		return std::span<const DetectionBox>{m_request->m_results[imageIndex].m_detection};
 	}
 
 	SegmentationMap InferenceResult::Segmentation(std::size_t imageIndex) const noexcept
@@ -86,20 +87,20 @@ namespace VisionInference
 			return {};
 		}
 
-		if (!std::holds_alternative<SegmentationOptions>(m_request->options))
+		if (!std::holds_alternative<SegmentationOptions>(m_request->m_options))
 		{
 			return {};
 		}
 
-		const auto& result = m_request->results[imageIndex];
+		const auto& result = m_request->m_results[imageIndex];
 
-		if (result.segmentationWidth <= 0 || result.segmentationHeight <= 0)
+		if (result.m_segmentationWidth <= 0 || result.m_segmentationHeight <= 0)
 		{
 			return {};
 		}
 
-		const auto width = static_cast<std::size_t>(result.segmentationWidth);
-		const auto height = static_cast<std::size_t>(result.segmentationHeight);
+		const auto width = static_cast<std::size_t>(result.m_segmentationWidth);
+		const auto height = static_cast<std::size_t>(result.m_segmentationHeight);
 
 		constexpr std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
 
@@ -110,16 +111,16 @@ namespace VisionInference
 
 		const std::size_t pixelCount = width * height;
 
-		if (result.segmentation.size() != pixelCount)
+		if (result.m_segmentation.size() != pixelCount)
 		{
 			return {};
 		}
 
 		SegmentationMap map;
-		map.width = result.segmentationWidth;
-		map.height = result.segmentationHeight;
+		map.width = result.m_segmentationWidth;
+		map.height = result.m_segmentationHeight;
 		map.strideBytes = width;
-		map.pixels = std::span<const std::uint8_t>{ result.segmentation };
+		map.pixels = std::span<const std::uint8_t>{result.m_segmentation};
 
 		return map;
 	}

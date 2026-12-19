@@ -9,43 +9,43 @@
 
 namespace VisionInference
 {
-    namespace Detail
-    {
-        struct InferenceRequest;
-        class InferenceSessionImpl;
-    }
-    
-    class RequestToken final
-    {
-    public:
-        VI_API RequestToken() noexcept;
-        VI_API ~RequestToken() noexcept;
+	namespace Detail
+	{
+		struct InferenceRequest;
+		class InferenceSessionImpl;
+	}
 
-        VI_API RequestToken(const RequestToken& other) noexcept;
-        VI_API RequestToken& operator=(const RequestToken& other) noexcept;
+	class RequestToken final
+	{
+	public:
+		VI_API RequestToken() noexcept;
+		VI_API ~RequestToken() noexcept;
 
-        VI_API RequestToken(RequestToken&& other) noexcept;
-        VI_API RequestToken& operator=(RequestToken&& other) noexcept;
+		VI_API RequestToken(const RequestToken& other) noexcept;
+		VI_API RequestToken& operator=(const RequestToken& other) noexcept;
 
-    public:
-        // 요청 접수의 성공 여부
-        [[nodiscard]] VI_API Status SubmitStatus() const noexcept;
+		VI_API RequestToken(RequestToken&& other) noexcept;
+		VI_API RequestToken& operator=(RequestToken&& other) noexcept;
 
-        // 정상적으로 접수된 요청을 보유하는지 확인
-        [[nodiscard]] VI_API explicit operator bool() const noexcept;
+	public:
+		// 요청 접수의 성공 여부
+		[[nodiscard]] VI_API Status SubmitStatus() const noexcept;
 
-        // 타임아웃은 요청을 취소하지 않음
-        [[nodiscard]] VI_API WaitStatus WaitFor(std::chrono::milliseconds timeout) const noexcept;
+		// 정상적으로 접수된 요청을 보유하는지 확인
+		[[nodiscard]] VI_API explicit operator bool() const noexcept;
 
-        // 완료까지 기다린 뒤 결과 저장소를 공유하는 객체 반환
-        [[nodiscard]] VI_API InferenceResult GetResult() const noexcept;
+		// 타임아웃은 요청을 취소하지 않음
+		[[nodiscard]] VI_API WaitStatus WaitFor(std::chrono::milliseconds timeout) const noexcept;
 
-    private:
-        friend class Detail::InferenceSessionImpl;
+		// 완료까지 기다린 뒤 결과 저장소를 공유하는 객체 반환
+		[[nodiscard]] VI_API InferenceResult GetResult() const noexcept;
 
-        Status m_submitStatus = Status::InvalidArgument;
+	private:
+		friend class Detail::InferenceSessionImpl;
 
-        std::shared_ptr<Detail::InferenceRequest> m_request;
-    };
+		Status m_submitStatus = Status::InvalidArgument;
+
+		std::shared_ptr<Detail::InferenceRequest> m_request;
+	};
 
 }

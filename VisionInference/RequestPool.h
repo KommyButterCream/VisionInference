@@ -3,8 +3,8 @@
 #include "InferenceRequest.h"
 #include "InferenceTypes.h"
 
-#include <cstdint> // for std::int32_t
 #include <cstddef> // for std::size_t
+#include <cstdint> // for std::int32_t
 #include <memory> // for std::shared_ptr, std::enable_shared_from_this
 #include <mutex> // for std::mutex
 #include <vector> // for std::vector
@@ -24,12 +24,12 @@ namespace VisionInference::Detail
 
 	public:
 		[[nodiscard]] static std::shared_ptr<RequestPool> Create(
-			std::size_t capacity,
-			TaskKind taskKind,
-			std::size_t resultCapacity,
-			std::size_t maxBatchSize,
-			std::size_t resultBufferBudgetBytes,
-			bool pinSegmentation = false) noexcept;
+		    std::size_t capacity,
+		    TaskKind taskKind,
+		    std::size_t resultCapacity,
+		    std::size_t maxBatchSize,
+		    std::size_t resultBufferBudgetBytes,
+		    bool pinSegmentation = false) noexcept;
 
 		[[nodiscard]] std::shared_ptr<InferenceRequest> Acquire();
 
